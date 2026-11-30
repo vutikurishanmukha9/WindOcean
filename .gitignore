@@ -1,9 +1,25 @@
+# Local tooling and reference files
 .local-sdk/
 .browser-test/
+/Design MD/
+
+# Dependencies and generated builds
 artifacts/
 node_modules/
 dist/
 bin/
 obj/
-backend/Windocean/wwwroot/
+/backend/Windocean/wwwroot/
+
+# Local environment and signing files
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pfx
+*.p12
+
+# Visual Studio user files
+.vs/
 *.user
+*.suo
