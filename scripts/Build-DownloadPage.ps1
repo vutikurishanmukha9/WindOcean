@@ -1,0 +1,71 @@
+[CmdletBinding()]
+param(
+    [string]$Dotnet = 'dotnet',
+    [string]$InnoCompiler
+)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$frontend = Join-Path $projectRoot 'frontend'
+$artifacts = Join-Path $projectRoot 'artifacts'
+$version = (Get-Content -Raw -LiteralPath (Join-Path $frontend 'package.json') | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$') { throw 'Invalid Windows release version.' }
+
+$compiler = if ($InnoCompiler) {
+    (Resolve-Path -LiteralPath $InnoCompiler).Path
+} else {
+    (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+}
+
+New-Item -Path $artifacts -ItemType Directory -Force | Out-Null
+$artifacts = (Resolve-Path -LiteralPath $artifacts).Path
+$staging = Join-Path $artifacts ("download-build-" + [Guid]::NewGuid().ToString('N'))
+New-Item -Path $staging -ItemType Directory | Out-Null
+
+try {
+    $payload = Join-Path $staging 'win-x64'
+    & (Join-Path $PSScriptRoot 'Publish-Windocean.ps1') -Dotnet $Dotnet -OutputDirectory $payload
+
+    $files = [ordered]@{}
+    if ($compiler) {
+        $installerName = "Windocean-Clean-$version-win-x64-setup"
+        $installer = Join-Path $projectRoot 'installer/Windocean.iss'
+        & $compiler "/DPayloadDirectory=$payload" "/DReleaseVersion=$version" "/O$staging" "/F$installerName" $installer
+        if ($LASTEXITCODE -ne 0) { throw 'The Windows installer could not be compiled.' }
+        $files['installer'] = Join-Path $staging "$installerName.exe"
+    }
+
+    $portable = Join-Path $staging "Windocean-Clean-$version-win-x64.zip"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload, $portable, [IO.Compression.CompressionLevel]::Optimal, $false)
+    $files['portable'] = $portable
+
+    Push-Location $frontend
+    try {
+        & npm.cmd run build
+        if ($LASTEXITCODE -ne 0) { throw 'The download page build failed.' }
+    }
+    finally { Pop-Location }
+
+    $downloads = Join-Path $frontend 'dist/downloads'
+    New-Item -Path $downloads -ItemType Directory | Out-Null
+    $packages = foreach ($kind in $files.Keys) {
+        $file = Get-Item -LiteralPath $files[$kind]
+        Copy-Item -LiteralPath $file.FullName -Destination $downloads
+        [ordered]@{
+            kind = $kind
+            fileName = $file.Name
+            bytes = $file.Length
+            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+    $manifest = [ordered]@{ version = $version; packages = @($packages) } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $downloads 'release.json'), $manifest)
+    Write-Output "Download site: $(Join-Path $frontend 'dist')"
+}
+finally {
+    $resolvedStaging = (Resolve-Path -LiteralPath $staging).Path
+    if ((Split-Path -Parent $resolvedStaging) -eq $artifacts -and (Split-Path -Leaf $resolvedStaging) -like 'download-build-*') {
+        Remove-Item -LiteralPath $resolvedStaging -Recurse -Force
+    }
+}

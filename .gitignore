@@ -1,0 +1,9 @@
+.local-sdk/
+.browser-test/
+artifacts/
+node_modules/
+dist/
+bin/
+obj/
+backend/Windocean/wwwroot/
+*.user

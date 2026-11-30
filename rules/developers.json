@@ -1,0 +1,52 @@
+[
+  {
+    "id": "vscode", "name": "Visual Studio Code", "publisher": "Microsoft",
+    "registryNames": ["Microsoft Visual Studio Code", "Microsoft Visual Studio Code (User)", "Visual Studio Code"],
+    "paths": [
+      { "path": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code", "component": "Installation" },
+      { "path": "%ProgramFiles%\\Microsoft VS Code", "component": "Installation" },
+      { "path": "%APPDATA%\\Code", "component": "Application data" },
+      { "path": "%APPDATA%\\Code\\Cache", "component": "Cache" },
+      { "path": "%APPDATA%\\Code\\CachedExtensionVSIXs", "component": "Cache" },
+      { "path": "%APPDATA%\\Code\\User\\workspaceStorage", "component": "Workspace storage" },
+      { "path": "%APPDATA%\\Code\\logs", "component": "Logs" },
+      { "path": "%USERPROFILE%\\.vscode\\extensions", "component": "Extensions" }
+    ]
+  },
+  {
+    "id": "docker", "name": "Docker Desktop", "publisher": "Docker",
+    "registryNames": ["Docker Desktop"],
+    "paths": [
+      { "path": "%ProgramFiles%\\Docker\\Docker", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\Docker", "component": "Application data" },
+      { "path": "%LOCALAPPDATA%\\Docker\\wsl", "component": "Developer data" },
+      { "path": "%APPDATA%\\Docker", "component": "Application data" }
+    ]
+  },
+  {
+    "id": "node", "name": "Node.js", "publisher": "OpenJS Foundation",
+    "registryNames": ["Node.js"],
+    "paths": [
+      { "path": "%ProgramFiles%\\nodejs", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\npm-cache", "component": "Cache" }
+    ]
+  },
+  {
+    "id": "gradle", "name": "Gradle", "publisher": "Gradle",
+    "registryNames": [],
+    "paths": [{ "path": "%USERPROFILE%\\.gradle", "component": "Developer data" }]
+  },
+  {
+    "id": "nuget", "name": "NuGet", "publisher": "Microsoft",
+    "registryNames": [],
+    "paths": [{ "path": "%USERPROFILE%\\.nuget\\packages", "component": "Developer data" }]
+  },
+  {
+    "id": "ollama", "name": "Ollama", "publisher": "Ollama",
+    "registryNames": ["Ollama"],
+    "paths": [
+      { "path": "%LOCALAPPDATA%\\Programs\\Ollama", "component": "Installation" },
+      { "path": "%USERPROFILE%\\.ollama", "component": "Developer data" }
+    ]
+  }
+]

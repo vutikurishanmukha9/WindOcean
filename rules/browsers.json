@@ -1,0 +1,23 @@
+[
+  {
+    "id": "chrome", "name": "Google Chrome", "publisher": "Google",
+    "registryNames": ["Google Chrome"],
+    "paths": [
+      { "path": "%ProgramFiles%\\Google\\Chrome\\Application", "component": "Installation" },
+      { "path": "%ProgramFiles(x86)%\\Google\\Chrome\\Application", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\Application", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Code Cache", "component": "Cache" }
+    ]
+  },
+  {
+    "id": "edge", "name": "Microsoft Edge", "publisher": "Microsoft",
+    "registryNames": ["Microsoft Edge"],
+    "paths": [
+      { "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache", "component": "Cache" }
+    ]
+  }
+]
