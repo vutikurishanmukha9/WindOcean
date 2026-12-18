@@ -13,6 +13,26 @@ public sealed class StorageTests : IDisposable
     private readonly string temporary = Directory.CreateTempSubdirectory("windocean-test-").FullName;
 
     [Fact]
+    public void DirectorySelectionLoadsThePageContainingTheEntry()
+    {
+        var store = new ScanStore(Path.Join(temporary, "index.sqlite"));
+        const string root = @"W:\";
+        var scan = NewScan(root);
+        store.Create(scan, new DriveSummary(root, "Fixture", "NTFS", 1000, 900));
+        var entries = Enumerable.Range(2, 205)
+            .Select(id => new StorageEntry(id, 1, $"folder{id}", $@"W:\folder{id}", "directory",
+                0, 0, false, "Other", null, null, null))
+            .ToList();
+        entries.Add(new(1, 0, "disk", root, "directory", 128, 128, false, "Other", null, null, null));
+        entries.Add(new(207, 1, "large.dat", @"W:\large.dat", "file", 128, 128, false, "Other", null, null, null));
+        store.SaveBatch(scan.Id, entries, []);
+
+        var page = Assert.IsType<DirectoryContents>(store.Directory(scan.Id, 1, 200, 0, selectedId: 207));
+        Assert.Equal(200, page.Offset);
+        Assert.Contains(page.Entries, entry => entry.Id == 207);
+    }
+
+    [Fact]
     public async Task ScanIndexesHiddenEntriesAndCountsHardLinksOnce()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -44,7 +64,9 @@ public sealed class StorageTests : IDisposable
         var aliases = files.Where(item => item.Name is "original.bin" or "alias.bin").ToArray();
         Assert.Single(aliases, item => item.AllocatedBytes > 0);
         Assert.All(aliases, item => Assert.Equal(64 * 1024, item.LogicalBytes));
-        Assert.Equal(5, store.Files(scan.Id, "hidden", 100, 0).Count);
+        var hiddenFiles = store.Files(scan.Id, "hidden", 100, 0);
+        Assert.Equal(3, hiddenFiles.Count);
+        Assert.All(hiddenFiles, entry => Assert.Equal("file", entry.Kind));
         Assert.Equal(files.Sum(item => item.AllocatedBytes), store.Directory(scan.Id, 1, 100, 0)!.Directory.AllocatedBytes);
         Assert.Equal(measured.AllocatedBytes, store.Categories(scan.Id).Sum(item => item.Bytes));
         var app = store.Application(scan.Id, "example")!;

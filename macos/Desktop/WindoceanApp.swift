@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import StorageCore
 import SwiftUI
@@ -99,6 +100,12 @@ private struct Dashboard: View {
             }
         }
         .task { await storage.start() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            storage.refreshVolumes()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            storage.refreshVolumes()
+        }
         .onChange(of: storage.summary?.id) { _, id in
             snapshot = id
             application = storage.applications.first?.id
@@ -127,7 +134,7 @@ private struct Dashboard: View {
                     summary.map { "\($0.files.formatted()) files" } ?? "Complete a scan")
                 metric("Unexplained usage", unexplained(summary, used).map(size) ?? "—",
                     summary?.sharedCapacity == true ? "APFS physical sharing" : "Whole-volume scope")
-                metric("Observed growth", storage.latestGrowth.map(size) ?? "—", "Comparable scans")
+                metric("Observed growth", storage.latestGrowth.map(signedSize) ?? "—", "Comparable scans")
             }
             GroupBox("Largest items in this scope") {
                 if storage.tiles.isEmpty {
@@ -173,7 +180,9 @@ private struct Dashboard: View {
             HStack {
                 Button("Up", systemImage: "arrow.up") { Task { await storage.goUp() } }
                     .disabled(storage.folder == nil || storage.folder == storage.scope?.root.path)
-                Button("Scope root") { Task { await storage.browse(storage.scope?.root.path ?? "") } }
+                Button("Scope root") {
+                    if let root = storage.scope?.root.path { Task { await storage.browse(root) } }
+                }.disabled(storage.scope == nil)
                 Button("Open folder") {
                     if let entry = storage.selectedEntry, entry.directory { Task { await storage.browse(entry.path) } }
                 }.disabled(storage.selectedEntry?.directory != true)
@@ -183,9 +192,10 @@ private struct Dashboard: View {
                 Text(storage.folder ?? "Filtered results").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
             }
             HStack {
-                TextField("Name or path", text: $storage.query.text).onSubmit(applyFilters)
+                TextField("Name or path", text: $storage.query.text)
                 Picker("View", selection: $storage.query.mode) { ForEach(FileMode.allCases) { Text($0.rawValue).tag($0) } }
                     .frame(maxWidth: 180)
+                    .onChange(of: storage.query.mode) { _, _ in applyFilters() }
                 Button("Apply filters", action: applyFilters)
             }
             HStack {
@@ -215,6 +225,7 @@ private struct Dashboard: View {
                 }
             }
         }
+        .onSubmit(applyFilters)
     }
 
     private func applyFilters() {
@@ -271,7 +282,7 @@ private struct Dashboard: View {
                 TableColumn("Change") { Text($0.change.kind) }
                 TableColumn("Previous path") { Text($0.change.previousPath ?? "—") }
                 TableColumn("Current path") { Text($0.change.currentPath ?? "—") }
-                TableColumn("Allocation Δ") { Text(size($0.change.allocated)) }
+                TableColumn("Allocation Δ") { Text(signedSize($0.change.allocated)) }
             }
         }
         .task(id: snapshot) { await storage.inspectSnapshot(snapshot) }

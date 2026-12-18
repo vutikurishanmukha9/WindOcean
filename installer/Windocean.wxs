@@ -1,8 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Windocean Clean" Manufacturer="Windocean" Version="$(var.ReleaseVersion)"
            UpgradeCode="{813E2ACF-B689-4FEC-9869-1D8D2E3D9A72}" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Windocean Clean is already installed."/>
+    <Property Id="WINDOWSBUILDNUMBER" Secure="yes">
+      <RegistrySearch Id="WindowsBuildNumber" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64"/>
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND WINDOWSBUILDNUMBER &gt;= 22000)"
+            Message="Windocean Clean requires 64-bit Windows 11 (build 22000 or later)."/>
+    <util:CloseApplication Id="CheckWindoceanRunning" Target="Windocean.exe"
+                           Property="WINDOCEAN_RUNNING" RebootPrompt="no"/>
+    <CustomAction Id="AbortWhenWindoceanRunning" Error="Close Windocean Clean before continuing."/>
+    <InstallExecuteSequence>
+      <Custom Action="override Wix4CloseApplications_$(sys.BUILDARCHSHORT)" Before="InstallValidate"/>
+      <Custom Action="AbortWhenWindoceanRunning" After="Wix4CloseApplications_$(sys.BUILDARCHSHORT)"
+              Condition="WINDOCEAN_RUNNING"/>
+    </InstallExecuteSequence>
     <MediaTemplate EmbedCab="yes"/>
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Windocean Clean"/>

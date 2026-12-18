@@ -34,7 +34,7 @@ dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
 .\scripts\Test-WindowsDesktop.ps1
 ~~~
 
-The standalone publish writes a self-contained app to **artifacts/native-win-x64**. Run **Windocean.exe** from that folder. To build an x64 MSI, run **scripts/Package-WindowsMsi.ps1** with WiX 5 or newer. Pass a signing certificate thumbprint and RFC 3161 timestamp URL to sign the executable and installer with SignTool. A separate **scripts/Build-DownloadPage.ps1** packages the portable ZIP and, when Inno Setup is available, the per-user setup executable for the download site.
+The standalone publish writes a self-contained app to **artifacts/native-win-x64**. Run **Windocean.exe** from that folder. To build an x64 MSI, install WiX 5 or newer and the matching `WixToolset.Util.wixext` extension, then run **scripts/Package-WindowsMsi.ps1**. Pass a signing certificate thumbprint and RFC 3161 timestamp URL to sign the executable and installer with SignTool. A separate **scripts/Build-DownloadPage.ps1** packages the portable ZIP and, when Inno Setup is available, the per-user setup executable for the download site.
 
 Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
 

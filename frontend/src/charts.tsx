@@ -110,6 +110,9 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
     const element = host.current
     if (!element) return
     const data = points.map(point => [Date.parse(point.finishedAt), usedBytes(point)] as const)
+      .filter(([timestamp]) => Number.isFinite(timestamp))
+      .sort(([a], [b]) => a - b)
+    if (data.length === 0) return
     const amounts = data.map(([, bytes]) => bytes)
     const low = Math.min(...amounts)
     const high = Math.max(...amounts)

@@ -72,7 +72,8 @@ public static class WindowsStorage
     private const uint WofTag = 0x80000017, DedupTag = 0x80000013;
     private static volatile bool supportsByName = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100);
 
-    internal static string ExtendedPath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + path;
+    internal static string ExtendedPath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path :
+        path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
 
     public static bool TryMeasure(string path, FileAttributes attributes, out FileMeasurement measurement, out string reason) =>
         TryMeasure(path, attributes, out measurement, out reason, out _);
@@ -204,6 +205,17 @@ public static class WindowsStorage
             ? Stable(identity.Volume, identity.Low, identity.High, basic.CreationTime) : null;
     }
 
+    internal static string ResolveRecoveryDirectory(string path)
+    {
+        using var handle = OpenRecoveryHandle(path, directory: true, delete: false, followAlias: true);
+        if (!GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
+            (basic.Attributes & (SkippedAttributes | FileAttributes.Directory)) != FileAttributes.Directory ||
+            FinalRecoveryPath(handle) is not { } resolved)
+            throw new IOException("Windocean could not resolve the recovery directory.");
+        return resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + resolved[8..] :
+            resolved.StartsWith(@"\\?\", StringComparison.Ordinal) ? resolved[4..] : resolved;
+    }
+
     internal static RecoveryItem? InspectRecoveryFile(string path, RecoveryItem? approved = null)
     {
         using var handle = OpenRecoveryHandle(path, directory: false, delete: approved is not null);
@@ -229,19 +241,23 @@ public static class WindowsStorage
         return item;
     }
 
-    private static SafeFileHandle OpenRecoveryHandle(string path, bool directory, bool delete)
+    private static SafeFileHandle OpenRecoveryHandle(string path, bool directory, bool delete, bool followAlias = false)
     {
         const uint readAttributes = 0x80, deleteAccess = 0x10000, openExisting = 3;
         const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, backupSemantics = 0x02000000;
         var handle = CreateFileW(ExtendedPath(path), readAttributes | (delete ? deleteAccess : 0), delete ? 1u : 7u,
-            IntPtr.Zero, openExisting, openReparsePoint | openNoRecall | (directory ? backupSemantics : 0), IntPtr.Zero);
+            IntPtr.Zero, openExisting, (followAlias ? 0 : openReparsePoint) | openNoRecall |
+            (directory ? backupSemantics : 0), IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = Marshal.GetLastPInvokeError();
         handle.Dispose();
         throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
     }
 
-    private static bool MatchesRecoveryPath(SafeFileHandle handle, string path)
+    private static bool MatchesRecoveryPath(SafeFileHandle handle, string path) =>
+        string.Equals(FinalRecoveryPath(handle), ExtendedPath(path), StringComparison.OrdinalIgnoreCase);
+
+    private static string? FinalRecoveryPath(SafeFileHandle handle)
     {
         var buffer = new StringBuilder(512);
         var length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
@@ -250,8 +266,7 @@ public static class WindowsStorage
             buffer = new StringBuilder((int)length + 1);
             length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
         }
-        return length > 0 && length < buffer.Capacity &&
-            string.Equals(buffer.ToString(), ExtendedPath(path), StringComparison.OrdinalIgnoreCase);
+        return length > 0 && length < buffer.Capacity ? buffer.ToString() : null;
     }
 
     private static string? Stable(ulong volume, ulong low, ulong high, long created) =>

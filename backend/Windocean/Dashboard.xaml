@@ -9,6 +9,7 @@
         PreviewKeyDown="OnKeyDown">
     <Window.Resources>
         <local:ByteSizeConverter x:Key="Bytes"/>
+        <local:ByteSizeConverter x:Key="SignedBytes" Signed="True"/>
         <Style TargetType="Button">
             <Setter Property="Padding" Value="12,7"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
@@ -150,7 +151,7 @@
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Group" Binding="{Binding Dimension}" Width="78"/>
                                     <DataGridTextColumn Header="Name or path" Binding="{Binding Label}" Width="*"/>
-                                    <DataGridTextColumn x:Name="InvestigationBytesColumn" Header="Net change" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="105"/>
+                                    <DataGridTextColumn x:Name="InvestigationBytesColumn" Header="Net change" Binding="{Binding Bytes, Converter={StaticResource SignedBytes}}" Width="105"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </DockPanel>
@@ -165,7 +166,7 @@
                                     <DataGridTextColumn Header="Change" Binding="{Binding Kind}" Width="94"/>
                                     <DataGridTextColumn Header="Previous path" Binding="{Binding BeforePath}" Width="*"/>
                                     <DataGridTextColumn Header="Current path" Binding="{Binding AfterPath}" Width="*"/>
-                                    <DataGridTextColumn x:Name="InvestigationPathBytesColumn" Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource Bytes}}" Width="105"/>
+                                    <DataGridTextColumn x:Name="InvestigationPathBytesColumn" Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource SignedBytes}}" Width="105"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </DockPanel>
@@ -351,7 +352,7 @@
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Group" Binding="{Binding Dimension}" Width="72"/>
                                 <DataGridTextColumn Header="Owner or folder" Binding="{Binding Label}" Width="*"/>
-                                <DataGridTextColumn Header="Net change" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="103"/>
+                                <DataGridTextColumn Header="Net change" Binding="{Binding Bytes, Converter={StaticResource SignedBytes}}" Width="103"/>
                             </DataGrid.Columns>
                         </DataGrid>
                         <DataGrid x:Name="Changes" Grid.Column="1">
@@ -359,7 +360,7 @@
                                 <DataGridTextColumn Header="Change" Binding="{Binding Kind}" Width="85"/>
                                 <DataGridTextColumn Header="Previous path" Binding="{Binding BeforePath}" Width="*"/>
                                 <DataGridTextColumn Header="Current path" Binding="{Binding AfterPath}" Width="*"/>
-                                <DataGridTextColumn Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource Bytes}}" Width="105"/>
+                                <DataGridTextColumn Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource SignedBytes}}" Width="105"/>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Grid>
@@ -370,9 +371,9 @@
                             <DataGridTextColumn Header="Target" Binding="{Binding Provider}" Width="150"/>
                             <DataGridTextColumn Header="Status" Binding="{Binding State}" Width="98"/>
                             <DataGridTextColumn Header="Estimated" Binding="{Binding EstimatedBytes, Converter={StaticResource Bytes}}" Width="91"/>
-                            <DataGridTextColumn Header="Cache reduction" Binding="{Binding TargetChange, Converter={StaticResource Bytes}}" Width="110"/>
+                            <DataGridTextColumn Header="Cache reduction" Binding="{Binding TargetChange, Converter={StaticResource SignedBytes}}" Width="110"/>
                             <DataGridTextColumn Header="Drive" Binding="{Binding WindowsDrive}" Width="56"/>
-                            <DataGridTextColumn Header="Windows free Δ" Binding="{Binding WindowsFreeChange, Converter={StaticResource Bytes}}" Width="108"/>
+                            <DataGridTextColumn Header="Windows free Δ" Binding="{Binding WindowsFreeChange, Converter={StaticResource SignedBytes}}" Width="108"/>
                             <DataGridTextColumn Header="Notes" Binding="{Binding Detail}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>

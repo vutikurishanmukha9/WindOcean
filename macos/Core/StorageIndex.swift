@@ -16,6 +16,12 @@ public struct StorageIndex: Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         let db = try Database(filename)
+        let autoVacuum = try db.read("PRAGMA auto_vacuum") { $0.number(0) }.first
+        if autoVacuum != 2 {
+            let schemaVersion = try db.read("PRAGMA user_version") { $0.number(0) }.first ?? 0
+            try db.script("PRAGMA auto_vacuum = INCREMENTAL;")
+            if autoVacuum == 0 && schemaVersion > 0 { try db.script("VACUUM;") }
+        }
         try db.script("""
             PRAGMA journal_mode = WAL;
             BEGIN;
@@ -57,10 +63,14 @@ public struct StorageIndex: Sendable {
             throw StorageFailure("Choose a folder outside the Windocean index.")
         }
         let db = try Database(filename)
-        try db.script("BEGIN IMMEDIATE;")
+        try db.script("""
+            PRAGMA temp_store = FILE;
+            CREATE TEMP TABLE pendingEntries AS SELECT * FROM entries WHERE 0;
+            BEGIN;
+            """)
         do {
             let id = UUID().uuidString
-            let insert = try db.prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            let insert = try db.prepare("INSERT INTO pendingEntries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             let coverage = try MacStorage.walk(scope, excluding: folder, append: { entry in
                 try insert.write([.text(id), .text(entry.path), .text(entry.parent), .text(entry.name), .flag(entry.directory),
                     .number(entry.logical), .number(entry.allocated), .date(entry.modified), .flag(entry.hidden), .flag(entry.system),
@@ -76,6 +86,9 @@ public struct StorageIndex: Sendable {
                 files: coverage.files, folders: coverage.folders, unreadable: coverage.unreadable, skipped: coverage.skipped,
                 total: refreshed.capacity, available: refreshed.available, wholeVolume: scope.wholeVolume,
                 sharedCapacity: scope.sharedCapacity, rules: MacStorage.rules)
+            try db.script("COMMIT; BEGIN IMMEDIATE;")
+            try Task.checkCancellation()
+            try db.script("INSERT INTO entries SELECT * FROM pendingEntries;")
             if let previous = try previousScope(db, summary.root) {
                 try compare(db, current: summary, previous: previous, scope: scope, coverage: coverage)
             }
@@ -102,6 +115,7 @@ public struct StorageIndex: Sendable {
                 """)
             try Task.checkCancellation()
             try db.script("COMMIT;")
+            try? db.script("PRAGMA incremental_vacuum(512); PRAGMA wal_checkpoint(TRUNCATE);")
             return summary
         } catch {
             try? db.script("ROLLBACK;")
@@ -129,24 +143,33 @@ public struct StorageIndex: Sendable {
 
     public func search(_ scan: String, _ query: FileQuery, offset: Int64 = 0) throws -> [IndexedEntry] {
         let suffix = query.ext.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let location = query.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        var location = query.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        while location.count > 1 && location.hasSuffix("/") { location.removeLast() }
+        let db = try Database(filename)
+        var caseSensitive = true
+        if !location.isEmpty,
+           let root = try db.read("SELECT root FROM scans WHERE id = ?", [.text(scan)], decode: { $0.text(0)! }).first {
+            caseSensitive = (try? URL(fileURLWithPath: root).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+                .volumeSupportsCaseSensitiveNames) ?? true
+        }
         let condition = switch query.mode {
-        case .files: "directory = 0"
+        case .files: "1 = 1"
         case .hidden: "hidden = 1"
         case .system: "system = 1"
         case .developer: "component = 'Developer data'"
         }
-        return try Database(filename).read("""
-            SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND \(condition) AND allocated >= ?
+        return try db.read("""
+            SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND directory = 0 AND \(condition) AND allocated >= ?
               AND (?3 = '' OR instr(lower(path), lower(?3)) > 0)
-              AND (?4 = '' OR (directory = 0 AND lower(substr(name, -length(?4))) = lower(?4)))
+              AND (?4 = '' OR lower(substr(name, -length(?4))) = lower(?4))
               AND (?5 = '' OR instr(lower(owner), lower(?5)) > 0)
-              AND (?6 = '' OR path = ?6 OR instr(path, ?7) = 1)
+              AND (?6 = '' OR CASE WHEN ?10 THEN path = ?6 OR instr(path, ?7) = 1
+                ELSE path = ?6 COLLATE NOCASE OR substr(path, 1, length(?7)) = ?7 COLLATE NOCASE END)
               AND (?8 IS NULL OR modified < ?8)
             ORDER BY allocated DESC, path LIMIT 201 OFFSET ?9
             """, [.text(scan), .number(query.minimum), .text(query.text), .text(suffix.isEmpty ? "" : "." + suffix),
                 .text(query.owner), .text(location), .text(location.hasSuffix("/") ? location : location + "/"),
-                .date(query.modifiedBefore), .number(offset)], decode: entry)
+                .date(query.modifiedBefore), .number(offset), .flag(caseSensitive)], decode: entry)
     }
 
     public func applications(_ scan: String) throws -> [ApplicationFootprint] {

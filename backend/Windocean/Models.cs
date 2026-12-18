@@ -37,7 +37,10 @@ public sealed record HistoryPoint(string Id, string FinishedAt, long TotalBytes,
     public DateTime LocalFinishedAt => DateTimeOffset.Parse(FinishedAt, System.Globalization.CultureInfo.InvariantCulture).LocalDateTime;
 }
 public sealed record ScanIssue(string Path, string Reason);
-public sealed record DirectoryContents(StorageEntry Directory, IReadOnlyList<StorageEntry> Entries, long Total);
+public sealed record DirectoryContents(StorageEntry Directory, IReadOnlyList<StorageEntry> Entries, long Total)
+{
+    public int Offset { get; init; }
+}
 public sealed record AppDetails(ApplicationTotal Application, IReadOnlyList<ComponentTotal> Components,
     IReadOnlyList<StorageEntry> Entries, long LogicalBytes);
 public sealed record Overview(ScanStatus? Scan, ScanStatus? ActiveScan, IReadOnlyList<CategoryTotal> Categories,

@@ -50,6 +50,28 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
             DateTimeOffset.UtcNow.ToString("O"), null, "Running", preview.EstimatedBytes, null, preview.WindowsDrive, null,
             preview.Inventory.Items.Count, null, "");
         session.Store.StartRecovery(result);
+        try
+        {
+            result = await ExecuteRecoveryAsync(provider, preview, before, drive, result, cancellation);
+        }
+        catch (Exception ex)
+        {
+            session.Store.FinishRecovery(result with
+            {
+                FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
+                State = "Unverified",
+                Detail = $"Recovery stopped unexpectedly. Some items may have been removed. {ex.Message}"
+            });
+            throw;
+        }
+
+        session.Store.FinishRecovery(result);
+        return result;
+    }
+
+    private async Task<RecoveryResult> ExecuteRecoveryAsync(IRecoveryProvider provider, RecoveryPreview preview,
+        RecoveryInventory before, ScanScope drive, RecoveryResult result, CancellationToken cancellation)
+    {
         int? removed = null;
         string? actionIssue = null;
         try { removed = await provider.RecoverAsync(preview.Inventory, cancellation); }
@@ -92,7 +114,7 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
             removed is not null && remaining is not null && removed + remaining != result.SelectedItems
                 ? "The inventory also changed outside this action." : null,
             freeChange is null ? "Windows free-space change is unavailable." : null }.OfType<string>());
-        result = result with
+        return result with
         {
             FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
             State = after is null ? "Unverified" : actionIssue is not null || removed != result.SelectedItems ||
@@ -102,8 +124,6 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
             RemainingItems = remaining,
             Detail = detail
         };
-        session.Store.FinishRecovery(result);
-        return result;
     }
 
     internal static bool MatchesPreview(RecoveryInventory preview, RecoveryInventory current)

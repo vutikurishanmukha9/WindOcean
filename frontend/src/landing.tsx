@@ -13,7 +13,9 @@ import { Applications, Explorer, History as HistoryView } from './views'
 import './landing.css'
 
 const systemDrive = demoDrives[0]
-const installerUrl: string | undefined = import.meta.env.VITE_WINDOWS_INSTALLER_URL?.trim()
+const configuredInstallerUrl: string | undefined = import.meta.env.VITE_WINDOWS_INSTALLER_URL?.trim()
+const installerUrl = configuredInstallerUrl && /^(?:https?:\/\/|\/(?!\/))/i.test(configuredInstallerUrl) &&
+  !configuredInstallerUrl.includes('\\') ? configuredInstallerUrl : undefined
 
 const navigation = [
   { id: 'download', label: 'Downloads' },

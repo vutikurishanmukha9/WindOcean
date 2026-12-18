@@ -19,14 +19,22 @@ try {
     $env:WINDOCEAN_DATA_DIRECTORY = Join-Path $fixture 'index'
 
     function Invoke-FixtureScan {
-        $process = Start-Process -FilePath $executablePath -ArgumentList "--scan-folder `"$target`" --report `"$report`"" -WindowStyle Hidden -PassThru
-        if (!$process.WaitForExit(30000)) {
-            Stop-Process -Id $process.Id
-            throw 'The native fixture scan timed out.'
+        $start = [Diagnostics.ProcessStartInfo]::new($executablePath)
+        $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        foreach ($argument in @('--scan-folder', $target, '--report', $report)) {
+            $start.ArgumentList.Add($argument)
         }
-        $result = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
-        if ($process.ExitCode -ne 0 -or $result.error) { throw "The native fixture scan failed. $($result.error)" }
-        return $result
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            if (!$process.WaitForExit(30000)) {
+                $process.Kill()
+                throw 'The native fixture scan timed out.'
+            }
+            $result = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
+            if ($process.ExitCode -ne 0 -or $result.error) { throw "The native fixture scan failed. $($result.error)" }
+            return $result
+        }
+        finally { $process.Dispose() }
     }
 
     $first = Invoke-FixtureScan

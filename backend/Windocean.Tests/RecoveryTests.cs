@@ -133,6 +133,59 @@ public sealed class RecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task UnexpectedRecoveryErrorClosesTheRunningHistoryRow()
+    {
+        var index = Directory.CreateDirectory(Path.Join(temporary, "index")).FullName;
+        var cache = Directory.CreateDirectory(Path.Join(temporary, "v3-cache")).FullName;
+        File.WriteAllBytes(Path.Join(cache, "first.dat"), new byte[8192]);
+        var session = new StorageSession(index);
+        var service = new RecoveryService(session, _ => new FaultingRecovery(new(cache), unexpected: true));
+        var scope = WindowsStorage.GetScope(temporary, index);
+        var preview = await service.PreviewAsync(RecoveryTool.NuGet, scope, CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(preview, CancellationToken.None));
+
+        var result = Assert.Single(session.Store.Recoveries(scope.Root));
+        Assert.Equal("Unverified", result.State);
+        Assert.NotNull(result.FinishedAt);
+        Assert.Contains("Fixture interrupted", result.Detail);
+    }
+
+    [Fact]
+    public void HardLinkAllocationMovesHaveFolderEvidence()
+    {
+        var store = new ScanStore(Path.Join(temporary, "index.sqlite"));
+        const string root = @"W:\", firstFolder = @"W:\first", secondFolder = @"W:\second";
+        Save("before", firstBytes: 10, secondBytes: 0);
+        Save("after", firstBytes: 0, secondBytes: 10);
+
+        var groups = store.Investigation("after").Groups;
+        var gain = Assert.Single(groups, group => group.Dimension == "Folder" && group.Label == secondFolder);
+        var evidence = Assert.Single(store.GrowthEvidence("after", gain));
+        Assert.Equal(@"W:\first\linked.dat", evidence.BeforePath);
+        Assert.Equal(@"W:\second\linked.dat", evidence.AfterPath);
+        Assert.Equal(10, evidence.AllocatedChange);
+        Assert.Equal(0, store.Investigation("after").IndexedChange);
+
+        void Save(string id, long firstBytes, long secondBytes)
+        {
+            var scan = new ScanStatus(id, root, "running", "2026-10-01T00:00:00Z", null, 0, 0, 0, 0, 0, null);
+            var drive = new DriveSummary(root, "Fixture", "NTFS", 1000, 900);
+            store.CreateScoped(scan, new(drive, root, "volume-fixture"));
+            store.SetScanEvidence(id, "rules-fixture", "stable");
+            store.SaveBatch(id, [
+                new(1, 0, "first", firstFolder, "directory", 10, firstBytes, false, "Other", null, null, null),
+                new(2, 0, "second", secondFolder, "directory", 10, secondBytes, false, "Other", null, null, null),
+                new(3, 1, "linked.dat", @"W:\first\linked.dat", "file", 10, firstBytes, false, "Shared files", null, null, null,
+                    Identity: "linked"),
+                new(4, 2, "linked.dat", @"W:\second\linked.dat", "file", 10, secondBytes, false, "Shared files", null, null, null,
+                    Identity: "linked")
+            ], []);
+            store.Finish(scan with { Status = "completed", FinishedAt = "2026-10-01T00:00:01Z", AllocatedBytes = 10 }, drive);
+        }
+    }
+
+    [Fact]
     public void InvestigationBreaksOutProjectEvidenceAndUnexplainedVolumeChange()
     {
         var store = new ScanStore(Path.Join(temporary, "index.sqlite"));
@@ -153,6 +206,15 @@ public sealed class RecoveryTests : IDisposable
         var change = Assert.Single(store.GrowthEvidence("after", group));
         Assert.Equal(@"W:\repo\inner\file.dat", change.AfterPath);
         Assert.Equal(13, change.AllocatedChange);
+        using (var db = new SqliteConnection($"Data Source={Path.Join(temporary, "index.sqlite")}"))
+        {
+            db.Open();
+            using var delete = db.CreateCommand();
+            delete.CommandText = "DELETE FROM snapshotGrowthEvidence WHERE scanId = 'after'";
+            delete.ExecuteNonQuery();
+        }
+        Assert.Single(store.GrowthEvidence("after", new("Project", @"w:\REPO", 13)));
+        Assert.Single(store.GrowthEvidence("after", new("Folder", @"w:\REPO\INNER", 13)));
 
         void Save(string id, long bytes, long free)
         {
@@ -195,13 +257,14 @@ public sealed class RecoveryTests : IDisposable
         await finished.Task.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
-    private sealed class FaultingRecovery(NuGetRecovery inner) : IRecoveryProvider
+    private sealed class FaultingRecovery(NuGetRecovery inner, bool unexpected = false) : IRecoveryProvider
     {
         public Task<RecoveryInventory> InspectAsync(CancellationToken cancellation) => inner.InspectAsync(cancellation);
 
         public async Task<int> RecoverAsync(RecoveryInventory inventory, CancellationToken cancellation)
         {
             await inner.RecoverAsync(inventory with { Items = [inventory.Items[0]] }, cancellation);
+            if (unexpected) throw new InvalidOperationException("Fixture interrupted recovery.");
             throw new IOException("Fixture interrupted recovery.");
         }
     }

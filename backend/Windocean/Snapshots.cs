@@ -72,9 +72,10 @@ public sealed partial class ScanStore
             CREATE TEMP TABLE comparedFiles (
               scanId TEXT NOT NULL, id INTEGER NOT NULL, path TEXT NOT NULL COLLATE NOCASE, identity TEXT,
               bytes INTEGER NOT NULL, logical INTEGER NOT NULL, owner TEXT NOT NULL, folder TEXT NOT NULL, project TEXT,
+              countedPath TEXT NOT NULL,
               PRIMARY KEY(scanId, id)
             ) WITHOUT ROWID;
-            INSERT INTO comparedFiles (scanId, id, path, identity, bytes, logical, owner, folder, project)
+            INSERT INTO comparedFiles (scanId, id, path, identity, bytes, logical, owner, folder, project, countedPath)
             WITH candidates AS (
               SELECT f.scanId, f.id, f.path, f.identity, f.allocatedBytes, f.logicalBytes,
                 COALESCE(a.name, CASE WHEN f.category = 'Shared files' THEN 'Shared' ELSE 'Unattributed' END) AS owner,
@@ -93,16 +94,17 @@ public sealed partial class ScanStore
                 FIRST_VALUE(owner) OVER (links ORDER BY allocatedBytes DESC, path COLLATE NOCASE, path) AS countedOwner,
                 FIRST_VALUE(folder) OVER (links ORDER BY allocatedBytes DESC, path COLLATE NOCASE, path) AS countedFolder,
                 FIRST_VALUE(project) OVER (links ORDER BY allocatedBytes DESC, path COLLATE NOCASE, path) AS countedProject,
+                FIRST_VALUE(path) OVER (links ORDER BY allocatedBytes DESC, path COLLATE NOCASE, path) AS countedPath,
                 SUM(allocatedBytes) OVER links AS bytes
               FROM candidates c JOIN sharedIdentities USING (scanId, identity)
               WINDOW links AS (PARTITION BY c.scanId, c.identity)
             )
-            SELECT scanId, id, path, identity, allocatedBytes, logicalBytes, owner, folder, project
+            SELECT scanId, id, path, identity, allocatedBytes, logicalBytes, owner, folder, project, path
             FROM candidates c WHERE NOT EXISTS (
               SELECT 1 FROM sharedIdentities s WHERE s.scanId = c.scanId AND s.identity = c.identity
             )
             UNION ALL
-            SELECT scanId, id, path, identity, bytes, logicalBytes, countedOwner, countedFolder, countedProject
+            SELECT scanId, id, path, identity, bytes, logicalBytes, countedOwner, countedFolder, countedProject, countedPath
             FROM identified WHERE representative = 1;
             CREATE INDEX temp.compared_identity ON comparedFiles(scanId, identity);
             CREATE INDEX temp.compared_path ON comparedFiles(scanId, path);
@@ -121,17 +123,20 @@ public sealed partial class ScanStore
               o.path AS beforePath, n.path AS afterPath, n.bytes - o.bytes AS allocatedChange, n.owner AS owner,
               (o.bytes <> n.bytes OR o.logical <> n.logical) AS resized,
               o.bytes AS beforeBytes, n.bytes AS afterBytes, o.owner AS beforeOwner, n.owner AS afterOwner,
-              o.folder AS beforeFolder, n.folder AS afterFolder, o.project AS beforeProject, n.project AS afterProject
+              o.folder AS beforeFolder, n.folder AS afterFolder, o.project AS beforeProject, n.project AS afterProject,
+              o.countedPath AS beforeCountedPath, n.countedPath AS afterCountedPath
             FROM comparedPairs p
             JOIN comparedFiles o ON o.scanId = @previousId AND o.id = p.oldId
             JOIN comparedFiles n ON n.scanId = @scanId AND n.id = p.newId
             WHERE o.path <> n.path COLLATE BINARY OR o.bytes <> n.bytes OR o.logical <> n.logical
-              OR o.owner <> n.owner OR o.project IS NOT n.project
+              OR o.owner <> n.owner OR o.folder <> n.folder COLLATE NOCASE OR o.project IS NOT n.project
             UNION ALL
-            SELECT 'Added', NULL, n.path, n.bytes, n.owner, 0, 0, n.bytes, NULL, n.owner, NULL, n.folder, NULL, n.project FROM comparedFiles n
+            SELECT 'Added', NULL, n.path, n.bytes, n.owner, 0, 0, n.bytes, NULL, n.owner, NULL, n.folder, NULL, n.project,
+              NULL, n.countedPath FROM comparedFiles n
             WHERE n.scanId = @scanId AND NOT EXISTS (SELECT 1 FROM comparedPairs p WHERE p.newId = n.id)
             UNION ALL
-            SELECT 'Removed', o.path, NULL, -o.bytes, o.owner, 0, o.bytes, 0, o.owner, NULL, o.folder, NULL, o.project, NULL FROM comparedFiles o
+            SELECT 'Removed', o.path, NULL, -o.bytes, o.owner, 0, o.bytes, 0, o.owner, NULL, o.folder, NULL, o.project, NULL,
+              o.countedPath, NULL FROM comparedFiles o
             WHERE o.scanId = @previousId AND NOT EXISTS (SELECT 1 FROM comparedPairs p WHERE p.oldId = o.id);
             UPDATE snapshotComparisons SET (added, removed, resized, renamed, netAllocatedBytes) = (
               SELECT COALESCE(SUM(kind = 'Added'), 0), COALESCE(SUM(kind = 'Removed'), 0),
@@ -166,7 +171,7 @@ public sealed partial class ScanStore
               SELECT *, row_number() OVER (PARTITION BY dimension, label ORDER BY abs(bytes) DESC, changeId) AS rank
               FROM contributions
             )
-            SELECT @scanId, r.dimension, r.label, c.kind, c.beforePath, c.afterPath, r.bytes, c.owner
+            SELECT @scanId, r.dimension, r.label, c.kind, c.beforeCountedPath, c.afterCountedPath, r.bytes, c.owner
             FROM ranked r JOIN comparedChanges c ON c.rowid = r.changeId WHERE r.rank <= 20;
             DROP TABLE comparedChanges;
             DROP TABLE comparedPairs;

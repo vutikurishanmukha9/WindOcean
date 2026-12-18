@@ -84,8 +84,17 @@ public sealed partial class ScanStore
             """, new { scanId, group.Dimension, group.Label }).AsList();
         if (evidence.Count > 0) return evidence;
         // Earlier snapshots retain their largest 200 changes across the scope.
-        return Changes(scanId).Where(change => group.Dimension == "Owner" ? change.Owner == group.Label :
-            Path.GetDirectoryName(change.AfterPath) == group.Label || Path.GetDirectoryName(change.BeforePath) == group.Label).ToArray();
+        var projectPrefix = Path.EndsInDirectorySeparator(group.Label) ? group.Label :
+            group.Label + Path.DirectorySeparatorChar;
+        return Changes(scanId).Where(change => group.Dimension == "Owner"
+            ? change.Owner == group.Label : MatchesPath(change.BeforePath) || MatchesPath(change.AfterPath)).ToArray();
+
+        bool MatchesPath(string? path) => group.Dimension switch
+        {
+            "Project" => path?.StartsWith(projectPrefix, StringComparison.OrdinalIgnoreCase) == true,
+            "Folder" => string.Equals(Path.GetDirectoryName(path), group.Label, StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
     }
 
     internal void StartRecovery(RecoveryResult result)

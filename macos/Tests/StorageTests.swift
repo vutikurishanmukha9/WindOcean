@@ -33,6 +33,12 @@ final class StorageTests: XCTestCase {
         XCTAssertTrue(shared.allSatisfy { $0.logical == 65536 })
         query.mode = .hidden
         XCTAssertEqual(try index.search(first.id, query).map(\.name), ["alias.bin"])
+        query.location = scope.root.appendingPathComponent(".hidden").path + "///"
+        XCTAssertEqual(try index.search(first.id, query).map(\.name), ["alias.bin"])
+        if try scope.root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false {
+            query.location = query.location.uppercased()
+            XCTAssertEqual(try index.search(first.id, query).map(\.name), ["alias.bin"])
+        }
 
         try FileManager.default.moveItem(at: before, to: after)
         let handle = try FileHandle(forWritingTo: after)

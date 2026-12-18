@@ -64,10 +64,12 @@ public enum MacStorage {
         guard let enumeration else { throw StorageFailure("The selected folder is unreadable.") }
         while let url = enumeration.nextObject() as? URL {
             try Task.checkCancellation()
-            let physical = url.path
-            let path = displayPath(physical)
             let level = enumeration.level
             while frames.count > level { try finishFolder() }
+            guard let parent = frames.last else { throw StorageFailure("The folder hierarchy changed during the scan.") }
+            let name = url.lastPathComponent
+            let path = (parent.path as NSString).appendingPathComponent(name)
+            let physical = sourcePrefix + path.dropFirst(displayPrefix.count)
             let info: stat
             do { info = try metadata(physical) }
             catch {
@@ -86,8 +88,6 @@ public enum MacStorage {
                 enumeration.skipDescendants()
                 continue
             }
-            guard let parent = frames.last else { throw StorageFailure("The folder hierarchy changed during the scan.") }
-            let name = url.lastPathComponent
             let finderInvisible = (try? url.resourceValues(forKeys: Set(hiddenResources)).isHidden) == true
             let hidden = parent.hidden || name.hasPrefix(".") || finderInvisible || info.st_flags & finderHidden != 0
             let system = parent.system || path == "/System" || info.st_flags & systemRestricted != 0
@@ -122,7 +122,8 @@ public enum MacStorage {
         return coverage
 
         func displayPath(_ path: String) -> String {
-            path.hasPrefix(sourcePrefix) ? displayPrefix + path.dropFirst(sourcePrefix.count) : scope.root.path
+            if path == source { return scope.root.path }
+            return path.hasPrefix(sourcePrefix) ? displayPrefix + path.dropFirst(sourcePrefix.count) : path
         }
 
         func finishFolder() throws {

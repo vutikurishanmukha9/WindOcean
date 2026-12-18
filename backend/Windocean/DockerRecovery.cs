@@ -46,6 +46,7 @@ internal sealed class DockerRecovery(HttpMessageHandler? transport = null) : IRe
         {
             ["id"] = new() { ["^(" + string.Join('|', selected) + ")$"] = true },
             ["type"] = new() { ["regular"] = true },
+            // Moby maps the empty value set to BuildKit's bare private predicate.
             ["private"] = new()
         };
         return Api + "build/prune?filters=" + Uri.EscapeDataString(JsonSerializer.Serialize(filters));

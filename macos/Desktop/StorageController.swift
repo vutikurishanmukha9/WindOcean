@@ -24,7 +24,7 @@ final class StorageController: ObservableObject {
     @Published var query = FileQuery()
 
     private var index: StorageIndex?
-    private var scan: Task<ScanSummary, Error>?
+    private var scan: Task<(ScanSummary, ScanScope), Error>?
     private var scopeRequest = UUID()
     private var fileRequest = UUID()
     private var appRequest = UUID()
@@ -44,6 +44,10 @@ final class StorageController: ObservableObject {
             volumes = initial.1
             await select(FileManager.default.homeDirectoryForCurrentUser)
         } catch { status = error.localizedDescription }
+    }
+
+    func refreshVolumes() {
+        volumes = MacStorage.volumes()
     }
 
     func chooseFolder() {
@@ -89,14 +93,15 @@ final class StorageController: ObservableObject {
         }
         let task = Task.detached {
             let verified = try MacStorage.describe(root)
-            return try index.scan(verified, keep: keep, progress: notify)
+            return (try index.scan(verified, keep: keep, progress: notify), verified)
         }
         scan = task
         defer { scan = nil; running = false }
         do {
-            let summary = try await task.value
+            let (summary, verified) = try await task.value
             scan = nil
-            if let scope { try await reload(scope, request: request) }
+            scope = verified
+            try await reload(verified, request: request)
             status = "Scan complete · \(summary.files.formatted()) files · \(summary.unreadable.formatted()) unreadable"
         } catch is CancellationError {
             status = "Scan cancelled. The last completed scan is still available."
@@ -197,11 +202,11 @@ final class StorageController: ObservableObject {
     }
 
     func reveal(_ entry: IndexedEntry) {
-        let url: URL
-        if let scope, scope.root.path == "/", scope.scannedURL.path != "/" {
-            url = scope.scannedURL.appendingPathComponent(String(entry.path.dropFirst()))
-        } else {
-            url = URL(fileURLWithPath: entry.path)
+        let url = URL(fileURLWithPath: entry.path)
+        if let scope, scope.root.path == "/", scope.scannedURL.path != "/",
+           !FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([scope.scannedURL.appendingPathComponent(String(entry.path.dropFirst()))])
+            return
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
@@ -224,4 +229,8 @@ final class StorageController: ObservableObject {
 
 func size(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
+}
+
+func signedSize(_ bytes: Int64) -> String {
+    (bytes > 0 ? "+" : "") + size(bytes)
 }

@@ -8,11 +8,17 @@ internal sealed class NuGetRecovery(string cacheRoot) : IRecoveryProvider
     {
         var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(localData)) throw new IOException("Windows could not find the local application data folder.");
-        var cache = Path.Join(localData, "NuGet", "v3-cache");
+        var standardPath = Path.Join(localData, "NuGet", "v3-cache");
+        var cache = Path.Join(WindowsStorage.ResolveRecoveryDirectory(localData), "NuGet", "v3-cache");
         var configured = Environment.GetEnvironmentVariable("NUGET_HTTP_CACHE_PATH");
-        if (!string.IsNullOrWhiteSpace(configured) &&
-            !Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured)).Equals(cache, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("NuGet uses a custom HTTP cache location. WindOcean supports the standard local cache.");
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            var configuredPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(configured));
+            if (!configuredPath.Equals(standardPath, StringComparison.OrdinalIgnoreCase) &&
+                !configuredPath.Equals(cache, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("NuGet uses a custom HTTP cache location. WindOcean supports the standard local cache.");
+        }
+        indexPath = WindowsStorage.ResolveRecoveryDirectory(indexPath);
         if (ContainsPath(cache, indexPath) || ContainsPath(indexPath, cache))
             throw new IOException("The NuGet cache and the WindOcean index overlap.");
         return new(cache);

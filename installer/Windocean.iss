@@ -38,13 +38,15 @@ Filename: "{app}\Windocean.exe"; Description: "Open Windocean Clean"; Flags: now
 [Code]
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  IndexPath: String;
+  IndexDirectory, IndexPath, LockPath: String;
   Removed: Boolean;
 begin
   if (CurUninstallStep <> usPostUninstall) or UninstallSilent then Exit;
-  IndexPath := ExpandConstant('{localappdata}\Windocean Clean\storage.sqlite');
+  IndexDirectory := ExpandConstant('{localappdata}\Windocean Clean');
+  IndexPath := AddBackslash(IndexDirectory) + 'storage.sqlite';
+  LockPath := AddBackslash(IndexDirectory) + 'agent.lock';
   if not (FileExists(IndexPath) or FileExists(IndexPath + '-wal') or FileExists(IndexPath + '-shm') or
-      FileExists(IndexPath + '-journal')) then Exit;
+      FileExists(IndexPath + '-journal') or FileExists(LockPath)) then Exit;
   if MsgBox('Remove the local storage index and scan history?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
   Removed := True;
   if FileExists(IndexPath) and not DeleteFile(IndexPath) then Removed := False;
@@ -52,6 +54,8 @@ begin
     if FileExists(IndexPath + '-wal') and not DeleteFile(IndexPath + '-wal') then Removed := False;
     if FileExists(IndexPath + '-shm') and not DeleteFile(IndexPath + '-shm') then Removed := False;
     if FileExists(IndexPath + '-journal') and not DeleteFile(IndexPath + '-journal') then Removed := False;
+    if FileExists(LockPath) and not DeleteFile(LockPath) then Removed := False;
   end;
-  if not Removed then MsgBox('Some local index files could not be removed from ' + ExtractFileDir(IndexPath) + '.', mbError, MB_OK);
+  if Removed then RemoveDir(IndexDirectory)
+  else MsgBox('Some local index files could not be removed from ' + IndexDirectory + '.', mbError, MB_OK);
 end;

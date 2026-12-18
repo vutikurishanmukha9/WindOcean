@@ -452,7 +452,7 @@ public sealed partial class ScanStore
         return new(application, components, entries, logical);
     }
 
-    public DirectoryContents? Directory(string scanId, long id, int limit, int offset)
+    public DirectoryContents? Directory(string scanId, long id, int limit, int offset, long? selectedId = null)
     {
         using var db = Open();
         using var transaction = db.BeginTransaction(deferred: true);
@@ -460,13 +460,25 @@ public sealed partial class ScanStore
             $"SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND id = @id AND kind = 'directory'",
             new { scanId, id }, transaction);
         if (directory is null) return null;
+        if (selectedId is not null && limit > 0)
+        {
+            var preceding = db.ExecuteScalar<int>("""
+                SELECT COUNT(*) FROM entries e JOIN entries selected
+                  ON selected.scanId = e.scanId AND selected.parentId = e.parentId AND selected.id = @selectedId
+                WHERE e.scanId = @scanId AND e.parentId = @id
+                  AND (e.kind < selected.kind OR (e.kind = selected.kind AND (
+                    e.allocatedBytes > selected.allocatedBytes OR
+                    (e.allocatedBytes = selected.allocatedBytes AND e.id < selected.id))))
+                """, new { scanId, id, selectedId }, transaction);
+            offset = preceding / limit * limit;
+        }
         var entries = db.Query<StorageEntry>($"""
             SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND parentId = @id
             ORDER BY kind, allocatedBytes DESC, id LIMIT @limit OFFSET @offset
             """, new { scanId, id, limit, offset }, transaction).AsList();
         var total = db.ExecuteScalar<long>("SELECT COUNT(*) FROM entries WHERE scanId = @scanId AND parentId = @id",
             new { scanId, id }, transaction);
-        return new(directory, entries, total);
+        return new(directory, entries, total) { Offset = offset };
     }
 
     public IReadOnlyList<StorageEntry> Treemap(string scanId, long id, int limit)
@@ -488,14 +500,14 @@ public sealed partial class ScanStore
         {
             "hidden" => "hidden = 1",
             "system" => "(attributes & 4) != 0",
-            "developer" => "kind = 'file' AND category = 'Developer storage'",
-            "cache" => "kind = 'file' AND category = 'Caches & temporary'",
-            _ => "kind = 'file'"
+            "developer" => "category = 'Developer storage'",
+            "cache" => "category = 'Caches & temporary'",
+            _ => "1 = 1"
         };
         return db.Query<StorageEntry>($"""
-            SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND {filter}
+            SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND kind = 'file' AND {filter}
               AND (@text = '' OR instr(lower(path), lower(@text)) > 0)
-              AND (@extension = '' OR (kind = 'file' AND lower(substr(name, -length(@extension))) = lower(@extension)))
+              AND (@extension = '' OR lower(substr(name, -length(@extension))) = lower(@extension))
               AND allocatedBytes >= @minimumBytes
               AND (@modifiedBeforeTicks IS NULL OR (modifiedTicks > 0 AND modifiedTicks < @modifiedBeforeTicks))
               AND (@owner = '' OR applicationId IN (

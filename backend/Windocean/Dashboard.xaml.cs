@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -439,11 +440,13 @@ public partial class Dashboard : Window
             bool hasNext;
             if (mode == 0)
             {
-                var directory = await Task.Run(() => store.Directory(scan.Id, id, PageSize, offset));
+                var directory = await Task.Run(() => store.Directory(scan.Id, id, PageSize, offset, selectedId));
                 if (revision != fileRevision) return;
                 folder = directory?.Directory;
                 Breadcrumb.Text = folder?.Path ?? scan.Root;
                 rows = directory?.Entries ?? [];
+                offset = directory?.Offset ?? offset;
+                page = offset / PageSize;
                 hasNext = directory?.Total > offset + rows.Count;
             }
             else
@@ -602,10 +605,11 @@ public partial class Dashboard : Window
         {
             if (!(entry.Kind == "directory" ? Directory.Exists(entry.Path) : File.Exists(entry.Path)))
                 throw new IOException("This path is no longer available.");
-            var arguments = entry.Kind == "directory" ? $"\"{entry.Path}\"" : $"/select,\"{entry.Path}\"";
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                "explorer.exe"), arguments)
-            { UseShellExecute = false });
+            var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "explorer.exe")) { UseShellExecute = false };
+            if (entry.Kind != "directory") start.ArgumentList.Add("/select,");
+            start.ArgumentList.Add(entry.Path);
+            Process.Start(start);
         }
         catch (Exception ex) { Status.Text = ex.Message; }
     }
@@ -638,11 +642,9 @@ public partial class Dashboard : Window
         if (Treemap.ActualWidth < 1 || Treemap.ActualHeight < 1) return;
         if (tiles.Count == 0)
         {
-            Treemap.Children.Add(new TextBlock
-            {
-                Text = "No indexed allocation to display.",
-                Foreground = (Brush)FindResource("MutedBrush")
-            });
+            var placeholder = new TextBlock { Text = "No indexed allocation to display." };
+            placeholder.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            Treemap.Children.Add(placeholder);
             return;
         }
         var items = tiles.Select(entry => new Tile(entry, entry.AllocatedBytes)).ToList();
@@ -771,8 +773,13 @@ public partial class Dashboard : Window
             FileText.Focus();
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape && CancelScan.IsEnabled) Cancel(sender, e);
-        else if (e.Key == Key.Enter && FilesTab.IsSelected && e.OriginalSource is TextBox)
+        else if (e.Key == Key.Escape && (CancelRecoveryButton.IsEnabled || CancelScan.IsEnabled))
+        {
+            if (CancelRecoveryButton.IsEnabled) CancelRecovery(sender, e);
+            else Cancel(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && FilesTab.IsSelected && e.OriginalSource is TextBox and not DatePickerTextBox)
         {
             SearchFiles(sender, e);
             e.Handled = true;
@@ -785,7 +792,7 @@ public partial class Dashboard : Window
             ReferenceEquals(Navigation.SelectedItem, TimelineTab)) DrawHistory();
     }
 
-    private static string SignedBytes(long value) => (value > 0 ? "+" : "") + ByteSizeConverter.Format(value);
+    private static string SignedBytes(long value) => ByteSizeConverter.Format(value, signed: true);
     private static Brush BrushFor(string hex)
     {
         var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
@@ -806,7 +813,9 @@ public partial class Dashboard : Window
 
 public sealed class ByteSizeConverter : IValueConverter
 {
-    public static string Format(long bytes)
+    public bool Signed { get; set; }
+
+    public static string Format(long bytes, bool signed = false)
     {
         var value = (double)bytes;
         string[] units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
@@ -816,11 +825,12 @@ public sealed class ByteSizeConverter : IValueConverter
             value /= 1024;
             unit++;
         }
-        return $"{value.ToString(unit == 0 ? "N0" : "0.##", CultureInfo.CurrentCulture)} {units[unit]}";
+        var prefix = signed && bytes > 0 ? "+" : "";
+        return $"{prefix}{value.ToString(unit == 0 ? "N0" : "0.##", CultureInfo.CurrentCulture)} {units[unit]}";
     }
 
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
-        value is long bytes ? Format(bytes) : "—";
+        value is long bytes ? Format(bytes, Signed) : "—";
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         Binding.DoNothing;

@@ -26,7 +26,7 @@ try {
     & (Join-Path $PSScriptRoot 'Publish-Windocean.ps1') @publish
     $msi = Join-Path $stage $filename
     $source = Join-Path $root 'installer/Windocean.wxs'
-    & $Wix build -arch x64 -d "PublishDirectory=$payload" -d "ReleaseVersion=$version" -out $msi $source
+    & $Wix build -arch x64 -ext WixToolset.Util.wixext -d "PublishDirectory=$payload" -d "ReleaseVersion=$version" -out $msi $source
     if ($LASTEXITCODE -ne 0) { throw 'WiX could not build the MSI.' }
     if ($CertificateThumbprint) {
         & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $msi

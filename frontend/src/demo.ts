@@ -48,7 +48,7 @@ export function demoEntries(root: string) {
     entry(3, 1, root + 'Windows', 86, 'directory', 'Windows & system'),
     entry(4, 1, root + 'Program Files', 74, 'directory', 'Applications'),
     entry(5, 1, root + 'ProgramData', 49, 'directory', 'App data', true),
-    entry(6, 1, root + 'Projects', primary ? 22 : 345, 'directory', 'Developer storage'),
+    entry(6, 1, root + 'Projects', primary ? 22 : 72, 'directory', 'Developer storage'),
     entry(7, 2, root + 'Users\\Developer', 197, 'directory', 'Personal files'),
     entry(8, 7, root + 'Users\\Developer\\AppData', 92, 'directory', 'App data', true),
     entry(9, 8, root + 'Users\\Developer\\AppData\\Local\\Docker\\wsl\\docker_data.vhdx', 48.6, 'file', 'Developer storage', true, 'docker'),
@@ -58,8 +58,11 @@ export function demoEntries(root: string) {
     entry(13, 7, root + 'Users\\Developer\\.vscode\\extensions', 4.5, 'directory', 'Developer storage', true, 'vscode'),
     entry(14, 4, root + 'Program Files\\Docker\\Docker\\Docker Desktop.exe', 2.1, 'file', 'Applications', false, 'docker'),
     entry(15, 6, root + 'Projects\\assets-backup.zip', 5.1, 'file', 'Developer storage'),
+    entry(16, 1, root + 'SteamLibrary', 9.8, 'directory', 'Applications'),
+    entry(17, 16, root + 'SteamLibrary\\steam.exe', 1.2, 'file', 'Applications', false, 'steam'),
+    entry(18, 16, root + 'SteamLibrary\\depotcache.blob', 8.6, 'file', 'Caches & temporary', false, 'steam'),
   ]
-  return primary ? rows : rows.filter(row => [1, 6, 12, 15].includes(row.id))
+  return primary ? rows : rows.filter(row => [1, 6, 12, 15, 16, 17, 18].includes(row.id))
 }
 
 export function demoDetails(root: string, id: string): AppDetails | undefined {
