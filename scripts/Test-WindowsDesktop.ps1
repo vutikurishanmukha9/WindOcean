@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 $executablePath = (Resolve-Path -LiteralPath $Executable).Path
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $fixture = [IO.Directory]::CreateTempSubdirectory('windocean-native-').FullName
-$target = Join-Path $fixture 'disk'
-$report = Join-Path $fixture 'report.json'
+$target = Join-Path $fixture 'disk & samples'
+$report = Join-Path $fixture 'storage report.json'
 $previous = $env:WINDOCEAN_DATA_DIRECTORY
 $passed = $false
 try {

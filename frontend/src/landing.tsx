@@ -15,7 +15,7 @@ import './landing.css'
 const systemDrive = demoDrives[0]
 const configuredInstallerUrl: string | undefined = import.meta.env.VITE_WINDOWS_INSTALLER_URL?.trim()
 const installerUrl = configuredInstallerUrl && /^(?:https?:\/\/|\/(?!\/))/i.test(configuredInstallerUrl) &&
-  !configuredInstallerUrl.includes('\\') ? configuredInstallerUrl : undefined
+  !/[\u0000-\u001f\u007f\\]/.test(configuredInstallerUrl) ? configuredInstallerUrl : undefined
 
 const navigation = [
   { id: 'download', label: 'Downloads' },
