@@ -40,7 +40,7 @@ public sealed class Attribution
     public IEnumerable<ApplicationInfo> Applications => applications.Values;
     public string RuleVersion { get; }
 
-    public Attribution(string rulesDirectory)
+    public Attribution(string? rulesDirectory)
     {
         windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         profile = Profile;
@@ -52,17 +52,32 @@ public sealed class Attribution
         var rules = new List<AppRule>();
         using var version = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var assembly = typeof(Attribution).Assembly;
         string[] ruleFiles = [];
-        try { ruleFiles = Directory.GetFiles(rulesDirectory, "*.json"); }
-        catch (Exception ex) when (IsPathError(ex))
+        if (rulesDirectory is null)
         {
-            Trace.TraceWarning("Windocean could not read the attribution rule directory: {0}", ex.Message);
+            ruleFiles = assembly.GetManifestResourceNames()
+                .Where(name => name.StartsWith("Windocean.Rules.", StringComparison.Ordinal))
+                .ToArray();
+        }
+        else
+        {
+            try { ruleFiles = Directory.GetFiles(rulesDirectory, "*.json"); }
+            catch (Exception ex) when (IsPathError(ex))
+            {
+                Trace.TraceWarning("Windocean could not read the attribution rule directory: {0}", ex.Message);
+            }
         }
         foreach (var filename in ruleFiles.Order(StringComparer.Ordinal))
         {
             try
             {
-                var content = File.ReadAllBytes(filename);
+                using var stream = rulesDirectory is null
+                    ? assembly.GetManifestResourceStream(filename)!
+                    : File.OpenRead(filename);
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                var content = buffer.ToArray();
                 var parsed = JsonSerializer.Deserialize<AppRule[]>(content, options);
                 if (parsed is null || parsed.Any(rule => rule is null || string.IsNullOrWhiteSpace(rule.Id)
                     || string.IsNullOrWhiteSpace(rule.Name) || rule.Publisher is null || rule.RegistryNames is null

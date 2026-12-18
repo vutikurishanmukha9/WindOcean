@@ -5,13 +5,20 @@ param(
     [string]$SignTool = 'signtool.exe',
     [string]$CertificateThumbprint,
     [string]$TimestampUrl,
-    [switch]$RequireSigned
+    [switch]$RequireSigned,
+    [switch]$SingleFile
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $agent = Join-Path $projectRoot 'backend/Windocean'
-$publish = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $projectRoot 'artifacts/native-win-x64' }
+$publish = if ($OutputDirectory) {
+    $OutputDirectory
+} elseif ($SingleFile) {
+    Join-Path $projectRoot 'artifacts/single-win-x64'
+} else {
+    Join-Path $projectRoot 'artifacts/native-win-x64'
+}
 
 if ($RequireSigned -and !$CertificateThumbprint) { throw 'A code-signing certificate thumbprint is required.' }
 if ($CertificateThumbprint) {
@@ -20,7 +27,16 @@ if ($CertificateThumbprint) {
     $null = Get-Command $SignTool -ErrorAction Stop
 }
 
-& $Dotnet publish (Join-Path $agent 'Windocean.csproj') -c Release -r win-x64 --self-contained -o $publish
+$publishOptions = @()
+if ($SingleFile) {
+    $publishOptions = @(
+        '-p:PublishSingleFile=true'
+        '-p:IncludeNativeLibrariesForSelfExtract=true'
+        '-p:EnableCompressionInSingleFile=true'
+        '-p:DebugType=embedded'
+    )
+}
+& $Dotnet publish (Join-Path $agent 'Windocean.csproj') -c Release -r win-x64 --self-contained -o $publish @publishOptions
 if ($LASTEXITCODE -ne 0) { throw 'Windocean Clean publish failed.' }
 
 if ($CertificateThumbprint) {

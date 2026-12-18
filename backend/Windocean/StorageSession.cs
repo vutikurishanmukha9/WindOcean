@@ -15,7 +15,8 @@ internal sealed class StorageSession(string dataDirectory)
             var result = new ScanStatus(Guid.NewGuid().ToString("N"), scope.Root, "running",
                 DateTimeOffset.UtcNow.ToString("O"), null, 0, 0, 0, 0, 0, null);
             Store.CreateScoped(result, scope);
-            var scanner = new DriveScanner(Store, Path.Combine(AppContext.BaseDirectory, "rules"), DataDirectory);
+            var rulesDirectory = Path.Combine(AppContext.BaseDirectory, "rules");
+            var scanner = new DriveScanner(Store, Directory.Exists(rulesDirectory) ? rulesDirectory : null, DataDirectory);
             try
             {
                 result = await scanner.RunAsync(result, next =>

@@ -8,7 +8,7 @@ using System.Threading.Channels;
 namespace Windocean;
 
 [SupportedOSPlatform("windows")]
-public sealed class DriveScanner(ScanStore store, string rulesDirectory, string excludedDirectory)
+public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string excludedDirectory)
 {
     private const int BatchSize = 4096;
     private readonly string excludedPath = string.IsNullOrEmpty(excludedDirectory) ? "" :

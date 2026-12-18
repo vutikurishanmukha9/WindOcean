@@ -8,9 +8,9 @@ Windocean Clean is a native, offline storage analyzer. It measures accessible fi
 
 ## Download for Windows
 
-**[Download Windocean Clean for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/latest/download/Windocean-Clean-win-x64.zip)** · [Release notes and checksums](https://github.com/vutikurishanmukha9/WindOcean/releases)
+**[Download Windocean Clean for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/latest/download/Windocean.exe)** · [Release notes and checksums](https://github.com/vutikurishanmukha9/WindOcean/releases)
 
-Extract the entire ZIP to a folder and double-click **Windocean.exe**. The portable app includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. The GitHub build is unsigned, so Windows may show a SmartScreen prompt.
+Download and double-click **Windocean.exe** to open the app. The single executable includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. The GitHub build is unsigned, so Windows may show a SmartScreen prompt.
 
 ## Windows
 
@@ -38,7 +38,7 @@ The standalone publish writes a self-contained app to **artifacts/native-win-x64
 
 Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
 
-To publish a GitHub download, push a stable version tag such as `v0.2.0` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow tests the app and attaches the portable ZIP and its SHA-256 checksum to the release.
+Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. To publish it on GitHub, push a stable version tag such as `v0.2.1` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow tests the standalone executable and attaches it with its SHA-256 checksum to the release.
 
 ## macOS
 

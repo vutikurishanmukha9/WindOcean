@@ -33,6 +33,10 @@ try {
     if ($first.files -ne 1 -or $first.allocatedBytes -lt 65536 -or $first.root -or $first.wholeVolume) {
         throw 'The first folder report returned unexpected accounting or privacy fields.'
     }
+    $emptyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]::new(0))).Substring(0, 12)
+    if (!$first.ruleVersion -or $first.ruleVersion.EndsWith($emptyHash, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The desktop app did not load its attribution rules.'
+    }
     $renamed = Join-Path $hidden.FullName 'after.bin'
     Move-Item -LiteralPath $file -Destination $renamed
     [IO.File]::WriteAllBytes($renamed, [byte[]]::new(131072))
