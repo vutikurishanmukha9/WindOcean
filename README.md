@@ -10,7 +10,7 @@ Windocean Clean is a native, offline storage analyzer. It measures accessible fi
 
 **[Download Windocean Clean for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/latest/download/Windocean.exe)** · [Release notes and checksums](https://github.com/vutikurishanmukha9/WindOcean/releases)
 
-Download and double-click **Windocean.exe** to open the app. The single executable includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. The GitHub build is unsigned, so Windows may show a SmartScreen prompt.
+Download and double-click **Windocean.exe** to open the app. The single executable includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. Windows may show a SmartScreen prompt. See the [code signing policy](#code-signing-policy) for the status of signed releases.
 
 ## Windows
 
@@ -38,7 +38,13 @@ The standalone publish writes a self-contained app to **artifacts/native-win-x64
 
 Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
 
-Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. To publish it on GitHub, push a stable version tag such as `v0.2.1` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow tests the standalone executable and attaches it with its SHA-256 checksum to the release.
+Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. After signing is configured, push a stable version tag such as `v0.2.2` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow publishes the executable and its SHA-256 checksum after signing approval, signature verification, and a smoke test.
+
+## Code signing policy
+
+SignPath Foundation enrollment is pending. The v0.2.1 executable was released unsigned. Signed releases will carry the following credit. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+The repository maintainer, [Shanmukh](https://github.com/vutikurishanmukha9), is responsible for commits, reviews, and approving release signing requests. The desktop app processes scans locally and network transfer of reports depends on what the user does with exported files. See the [desktop privacy policy](shared/docs/desktop-privacy.md) and the [SignPath setup guide](shared/docs/signpath.md).
 
 ## macOS
 

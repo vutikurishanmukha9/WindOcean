@@ -4,6 +4,7 @@
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>../../frontend/public/favicon.ico</ApplicationIcon>
+    <Product>Windocean Clean</Product>
     <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../frontend/package.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
