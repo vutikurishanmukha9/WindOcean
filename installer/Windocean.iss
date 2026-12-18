@@ -1,8 +1,8 @@
-#ifndef ReleaseVersion
-  #define ReleaseVersion "0.1.0"
-#endif
 #ifndef PayloadDirectory
-  #define PayloadDirectory "..\artifacts\win-x64"
+  #define PayloadDirectory AddBackslash(SourcePath) + "..\artifacts\native-win-x64"
+#endif
+#ifndef ReleaseVersion
+  #define ReleaseVersion GetFileVersionString(AddBackslash(PayloadDirectory) + "Windocean.exe")
 #endif
 
 [Setup]
@@ -15,7 +15,12 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+MinVersion=10.0.22000
+CloseApplications=yes
+AppMutex=WindoceanClean.Running
+#ifdef ReleaseSigning
+SignTool=WindoceanRelease
+#endif
 OutputDir=..\artifacts
 OutputBaseFilename=WindoceanClean-Setup
 Compression=lzma2
@@ -29,3 +34,24 @@ Name: "{group}\Windocean Clean"; Filename: "{app}\Windocean.exe"; WorkingDir: "{
 
 [Run]
 Filename: "{app}\Windocean.exe"; Description: "Open Windocean Clean"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  IndexPath: String;
+  Removed: Boolean;
+begin
+  if (CurUninstallStep <> usPostUninstall) or UninstallSilent then Exit;
+  IndexPath := ExpandConstant('{localappdata}\Windocean Clean\storage.sqlite');
+  if not (FileExists(IndexPath) or FileExists(IndexPath + '-wal') or FileExists(IndexPath + '-shm') or
+      FileExists(IndexPath + '-journal')) then Exit;
+  if MsgBox('Remove the local storage index and scan history?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+  Removed := True;
+  if FileExists(IndexPath) and not DeleteFile(IndexPath) then Removed := False;
+  if Removed then begin
+    if FileExists(IndexPath + '-wal') and not DeleteFile(IndexPath + '-wal') then Removed := False;
+    if FileExists(IndexPath + '-shm') and not DeleteFile(IndexPath + '-shm') then Removed := False;
+    if FileExists(IndexPath + '-journal') and not DeleteFile(IndexPath + '-journal') then Removed := False;
+  end;
+  if not Removed then MsgBox('Some local index files could not be removed from ' + ExtractFileDir(IndexPath) + '.', mbError, MB_OK);
+end;

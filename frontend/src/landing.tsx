@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Boxes, ChevronDown, CircleCheck,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Boxes, ChevronDown, CircleCheck,
   Copy, Cpu, Download, FileArchive, Files, History, LayoutDashboard, LayoutGrid, Monitor,
   Package, Play, ScanLine, ShieldCheck,
 } from 'lucide-react'
@@ -31,6 +31,9 @@ const sampleViews = [
   { id: 'history', label: 'History', icon: History },
 ] as const
 type SampleView = (typeof sampleViews)[number]['id']
+type DemoLocation = { root: string; view: SampleView; appId: string | null; directory: number }
+const initialDemoLocation: DemoLocation = { root: systemDrive.root, view: 'overview', appId: null, directory: 1 }
+const demoLocation = (): DemoLocation | undefined => window.history.state?.windoceanDemo
 
 const packageDetails = {
   installer: { title: 'Windows installer', extension: '.exe', icon: Package, description: 'Install for the current Windows user and launch from the Start menu.' },
@@ -38,15 +41,15 @@ const packageDetails = {
 } as const
 
 const releaseHighlights = [
-  'Rank large files and explore allocated disk space in an interactive treemap.',
-  'See recognized app data, caches, and developer storage alongside installations.',
-  'Compare drive usage across scans. File metadata and scan history stay on the PC.',
+  'Explore allocation in a treemap and see which paths were skipped or unreadable.',
+  'Inspect application storage, including installations, caches, and developer data.',
+  'Compare snapshots of the same drive or folder and export a JSON or CSV report.',
 ]
 
 const questions = [
   ['Which package should I use?', 'Use the Windows installer for a Start menu shortcut and a per-user installation, or extract the portable archive to run the app from a folder. Both packages are built for Windows x64.'],
   ['How do I verify a download?', 'Open SHA-256 checksum beside the package. In PowerShell, run Get-FileHash with the path to the downloaded file and -Algorithm SHA256. Compare the result with the value on this page.'],
-  ['Can I scan offline?', 'Yes. Once the WebView2 Runtime is installed, the Windows app can scan drives and show results offline.'],
+  ['Can I scan offline?', 'Yes. The Windows desktop app scans drives and folders and keeps results on your PC.'],
   ['Why can the scan total differ from Windows?', 'Windows reports the full drive, including filesystem metadata and protected locations. Windocean measures files it can access.'],
 ]
 
@@ -88,14 +91,12 @@ function PackageDownload({ file, primary = false }: { file: WindowsPackage; prim
 }
 
 function InteractiveDemo() {
-  const [drive, setDrive] = useState(systemDrive)
-  const [view, setView] = useState<SampleView>('overview')
-  const [appId, setAppId] = useState<string | null>(null)
-  const [directory, setDirectory] = useState(1)
+  const [location, setLocation] = useState(() => demoLocation() ?? initialDemoLocation)
+  const { root, view, appId, directory } = location
+  const drive = demoDrives.find(item => item.root === root) ?? systemDrive
   const [progress, setProgress] = useState<number | null>(null)
   const scanning = progress !== null && progress < 100
   const sample = demoOverview(drive.root)
-  const context = { drive, demo: true, scanId: sample.scan!.id }
   const sampleFiles = demoEntries(drive.root).filter(entry => entry.kind === 'file')
     .sort((first, second) => second.allocatedBytes - first.allocatedBytes).slice(0, 5)
 
@@ -105,15 +106,27 @@ function InteractiveDemo() {
     return () => window.clearInterval(timer)
   }, [scanning])
 
-  function selectView(next: SampleView) {
-    setView(next)
-    setAppId(null)
-    setDirectory(1)
+  useEffect(() => {
+    function restore() {
+      setLocation(demoLocation() ?? initialDemoLocation)
+      setProgress(null)
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
+
+  function navigate(next: DemoLocation) {
+    if (next.root === root && next.view === view && next.appId === appId && next.directory === directory) return
+    window.history.pushState({ ...window.history.state, windoceanDemo: next }, '')
+    setLocation(next)
   }
 
-  function selectApp(id: string) {
-    setView('applications')
-    setAppId(id)
+  function selectView(next: SampleView) {
+    navigate({ root, view: next, appId: null, directory: 1 })
+  }
+
+  function selectApp(id: string | null) {
+    navigate({ root, view: 'applications', appId: id, directory: 1 })
   }
 
   function startScan() {
@@ -137,9 +150,7 @@ function InteractiveDemo() {
         <div className="showcase-body">
           <div className="demo-toolbar">
             <DriveSelect drives={demoDrives} root={drive.root} onChange={root => {
-              setDrive(demoDrives.find(item => item.root === root) ?? systemDrive)
-              setAppId(null)
-              setDirectory(1)
+              navigate({ root, view, appId: null, directory: 1 })
               setProgress(null)
             }} />
             <button className="button primary" type="button" onClick={startScan} disabled={scanning}>
@@ -153,11 +164,11 @@ function InteractiveDemo() {
           <div id="sample-results">
             {view === 'overview' && <Dashboard drive={drive} overview={sample} onApp={selectApp} onNavigate={selectView}
               start={startScan} scanning={scanning} />}
-            {view === 'applications' && <Applications key={drive.root} context={context} appId={appId} onApp={setAppId} />}
+            {view === 'applications' && <Applications key={drive.root} drive={drive} appId={appId} onApp={selectApp} />}
             {view === 'large' && <Panel title="Largest indexed files"><FileTable entries={sampleFiles} onApp={selectApp} /></Panel>}
-            {view === 'treemap' && <Explorer key={`${drive.root}/${directory}`} context={context} type="treemap"
-              id={directory} onDirectory={setDirectory} onApp={selectApp} />}
-            {view === 'history' && <HistoryView drive={drive} demo revision={context.scanId} />}
+            {view === 'treemap' && <Explorer key={`${drive.root}/${directory}`} drive={drive} type="treemap"
+              id={directory} onDirectory={directory => navigate({ ...location, directory })} onApp={selectApp} />}
+            {view === 'history' && <HistoryView drive={drive} />}
           </div>
         </div>
       </div>
@@ -172,7 +183,7 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
   const [release, setRelease] = useState<WindowsRelease | null>(null)
   const [releaseReady, setReleaseReady] = useState(local)
   const [selectedSetup, setSelectedSetup] = useState<PackageKind>()
-  const [demoOpen, setDemoOpen] = useState(false)
+  const [demoOpen, setDemoOpen] = useState(() => demoLocation() !== undefined)
   const releaseVersion = release?.version ?? version
   const packages = release?.packages ?? []
   const installer: WindowsPackage | undefined = packages.find(file => file.kind === 'installer') ?? (installerUrl && !local
@@ -181,6 +192,14 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
   const availablePackages = [installer, portable].filter(file => file !== undefined)
   const primary = availablePackages[0]
   const setup = selectedSetup ?? primary?.kind ?? 'installer'
+
+  useEffect(() => {
+    function restoreDemo() {
+      if (demoLocation()) setDemoOpen(true)
+    }
+    window.addEventListener('popstate', restoreDemo)
+    return () => window.removeEventListener('popstate', restoreDemo)
+  }, [])
 
   useEffect(() => {
     if (local) return
@@ -248,8 +267,12 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
         <div className="landing-shell download-hero-grid">
           <div className="download-intro">
             <p className="landing-eyebrow"><Monitor size={16} aria-hidden="true" /> Windows desktop application</p>
-            <h1 id="download-title">{local ? 'Windocean Clean for Windows' : 'Download Windocean Clean'}</h1>
-            <p>Find what’s taking up space on your Windows PC. Explore large files, application caches, and developer storage with local, read-only scans.</p>
+            <h1 id="download-title">
+              {!local && <><span className="download-title-lead">Download</span>{' '}</>}
+              <span className="download-title-brand">Windocean</span>{' '}
+              <span className="download-title-clean">Clean</span>{local && ' for Windows'}
+            </h1>
+            <p>See what’s taking up space on your Windows PC. Scan a drive or folder, inspect app storage, and compare snapshots. Scan results stay on your PC.</p>
             <div className="landing-actions">
               {primary && !local ? <a className="button primary landing-action" href={primary.href} download={primary.name}>
                 <Download size={18} aria-hidden="true" /> {primary.kind === 'installer' ? 'Download for Windows' : 'Download portable ZIP'}
@@ -259,16 +282,16 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
               </a>}
               {!local && <a className="landing-text-link" href="#sample-scan" onClick={() => setDemoOpen(true)}>Try the demo <ArrowRight size={16} aria-hidden="true" /></a>}
             </div>
-            <p className="download-meta">Windows 10 and 11 <i aria-hidden="true" /> x64 {primary?.bytes !== undefined && <><i aria-hidden="true" /> {size(primary.bytes)}</>}</p>
+            <p className="download-meta">Windows 11 <i aria-hidden="true" /> x64 {primary?.bytes !== undefined && <><i aria-hidden="true" /> {size(primary.bytes)}</>}</p>
           </div>
           <aside className="platform-card" aria-label="Windows release details">
             <div className="platform-top"><span className="platform-icon"><Monitor size={27} aria-hidden="true" /></span>
               <span className="platform-version">v{releaseVersion}</span></div>
             <h2>Windows x64</h2>
             <dl className="platform-specs">
-              <div><dt>Operating system</dt><dd>Windows 10 or 11</dd></div>
-              <div><dt>Application type</dt><dd>Desktop</dd></div>
-              <div><dt>Website and demo</dt><dd>Modern browsers</dd></div>
+              <div><dt>Operating system</dt><dd>Windows 11</dd></div>
+              <div><dt>Scan mode</dt><dd>Read-only and offline</dd></div>
+              <div><dt>Desktop runtime</dt><dd>Included</dd></div>
             </dl>
           </aside>
         </div>
@@ -292,10 +315,8 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
         <div className="landing-shell">
           <div className="landing-heading"><h2 id="requirements-title">System requirements</h2></div>
           <div className="requirement-grid">
-            <article><Cpu size={22} aria-hidden="true" /><h3>Windows 10 or 11</h3><p>Use a 64-bit Windows PC with an x64 processor.</p></article>
-            <article><Monitor size={22} aria-hidden="true" /><h3>Desktop app runtime</h3><p>The installed Windows app uses WebView2 Runtime to render its interface. The website and demo open in your usual modern browser. {local ? null :
-              <a href="https://developer.microsoft.com/microsoft-edge/webview2/#download" target="_blank" rel="noreferrer">
-                Get WebView2 Runtime <ArrowUpRight size={13} aria-hidden="true" /></a>}</p></article>
+            <article><Cpu size={22} aria-hidden="true" /><h3>Windows 11</h3><p>Use a 64-bit Windows PC with an x64 processor.</p></article>
+            <article><Monitor size={22} aria-hidden="true" /><h3>Native desktop app</h3><p>The download includes the desktop runtime. The sample demo runs in your browser.</p></article>
             <article><ShieldCheck size={22} aria-hidden="true" /><h3>Standard user account</h3><p>Installation and scanning run with your Windows user permissions. Scans leave your files in place.</p></article>
           </div>
         </div>
@@ -316,8 +337,8 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
             <li><span className="step-number" aria-hidden="true">2</span><div><h3>{setup === 'installer' ? 'Run setup' : 'Extract the ZIP'}</h3>
               <p>{setup === 'installer' ? <>Open <code>{installer?.name ?? 'WindoceanClean-Setup.exe'}</code> and follow the setup wizard.</> :
                 <>Extract the full archive to a folder, then double-click <code>Windocean.exe</code>.</>}</p></div></li>
-            <li><span className="step-number" aria-hidden="true">3</span><div><h3>Scan a drive</h3>
-              <p>{setup === 'installer' ? 'Open Windocean Clean from the Start menu. ' : ''}Select a drive, choose <strong>Scan drive</strong>, and open Overview to review the results.</p></div></li>
+            <li><span className="step-number" aria-hidden="true">3</span><div><h3>Scan a drive or folder</h3>
+              <p>{setup === 'installer' ? 'Open Windocean Clean from the Start menu. ' : ''}Choose where to look, select <strong>Scan</strong>, and review the results in Overview.</p></div></li>
           </ol>
         </div>
       </section>

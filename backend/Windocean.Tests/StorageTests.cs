@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32.SafeHandles;
@@ -18,11 +19,11 @@ public sealed class StorageTests : IDisposable
         var root = Directory.CreateDirectory(Path.Combine(temporary, "disk")).FullName;
         var hidden = Directory.CreateDirectory(Path.Combine(root, "private")).FullName;
         File.SetAttributes(hidden, FileAttributes.Hidden);
-        var original = Path.Combine(root, "original.bin");
-        var copy = Path.Combine(hidden, "alias.bin");
+        var appDirectory = Directory.CreateDirectory(Path.Combine(hidden, "ExampleApp")).FullName;
+        var original = Path.Combine(appDirectory, "original.bin");
+        var copy = Path.Combine(appDirectory, "alias.bin");
         File.WriteAllBytes(original, new byte[64 * 1024]);
         Assert.True(CreateHardLinkW(copy, original, IntPtr.Zero));
-        var appDirectory = Directory.CreateDirectory(Path.Combine(root, "ExampleApp")).FullName;
         File.WriteAllBytes(Path.Combine(appDirectory, "application.bin"), new byte[24 * 1024]);
         var rules = Directory.CreateDirectory(Path.Combine(temporary, "rules")).FullName;
         File.WriteAllText(Path.Combine(rules, "example.json"), JsonSerializer.Serialize(new[]
@@ -43,13 +44,99 @@ public sealed class StorageTests : IDisposable
         var aliases = files.Where(item => item.Name is "original.bin" or "alias.bin").ToArray();
         Assert.Single(aliases, item => item.AllocatedBytes > 0);
         Assert.All(aliases, item => Assert.Equal(64 * 1024, item.LogicalBytes));
-        Assert.Equal(2, store.Files(scan.Id, "hidden", 100, 0).Count);
+        Assert.Equal(5, store.Files(scan.Id, "hidden", 100, 0).Count);
         Assert.Equal(files.Sum(item => item.AllocatedBytes), store.Directory(scan.Id, 1, 100, 0)!.Directory.AllocatedBytes);
         Assert.Equal(measured.AllocatedBytes, store.Categories(scan.Id).Sum(item => item.Bytes));
         var app = store.Application(scan.Id, "example")!;
-        Assert.Single(app.Entries);
+        Assert.Equal(2, app.Entries.Count);
         Assert.Equal(app.Application.AllocatedBytes, app.Application.InstallationBytes);
-        Assert.Equal("High", Assert.Single(app.Components).Confidence);
+        Assert.Equal("Medium", Assert.Single(app.Components).Confidence);
+        Assert.StartsWith("Known app path:", app.Entries[0].Evidence);
+        Assert.Contains("Multiple hard links", aliases.Single(entry => entry.AllocatedBytes > 0).Evidence);
+    }
+
+    [Fact]
+    public async Task ScanIndexesLongPathsAndExcludesIndexDirectoryWithTrailingSeparator()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(temporary, "disk")).FullName;
+        var index = Directory.CreateDirectory(Path.Join(root, "index")).FullName;
+        var longFolder = root;
+        for (var i = 0; i < 7; i++)
+            longFolder = Directory.CreateDirectory(Path.Join(longFolder, new string('a', 45))).FullName;
+        var file = Path.Join(longFolder, "long.bin");
+        File.WriteAllBytes(file, new byte[8192]);
+        File.WriteAllBytes(Path.Join(index, "exclude.bin"), new byte[8192]);
+        var store = new ScanStore(Path.Join(index, "storage.sqlite"));
+        var scan = NewScan(root);
+        var drive = new DriveSummary(root, "Fixture", "NTFS", 100_000, 50_000);
+        store.Create(scan, drive);
+
+        var measured = await new DriveScanner(store, Path.Join(temporary, "missing-rules"), index + "\\")
+            .RunAsync(scan, _ => { }, CancellationToken.None);
+        store.Finish(measured with { Status = "completed", FinishedAt = DateTimeOffset.UtcNow.ToString("O") }, drive);
+
+        Assert.Equal(file, Assert.Single(store.Files(scan.Id, "all", 10, 0)).Path);
+        Assert.Equal("Windocean index", Assert.Single(store.GetOverview(root, null).Issues).Reason);
+        Assert.Equal(0, measured.Issues);
+    }
+
+    [Fact]
+    public async Task ScanMeasuresCompactOsPayload()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(temporary, "disk")).FullName;
+        var file = Path.Join(root, "fixture.bin");
+        File.WriteAllBytes(file, Enumerable.Repeat((byte)7, 512 * 1024).ToArray());
+        var options = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "compact.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true
+        };
+        foreach (var argument in new[] { "/C", "/F", "/EXE:LZX", file }) options.ArgumentList.Add(argument);
+        using var compact = Process.Start(options)!;
+        var output = await compact.StandardOutput.ReadToEndAsync();
+        await compact.WaitForExitAsync();
+        Assert.Equal(0, compact.ExitCode);
+        uint providerInfoSize = 0;
+        var result = WofIsExternalFile(file, out var external, out var provider, IntPtr.Zero, ref providerInfoSize);
+        Assert.True(result == 0 && external && provider == 2, $"CompactOS fixture was not created. {output}");
+        var low = GetCompressedFileSizeW(file, out var high);
+        var compressedSize = (long)(((ulong)high << 32) | low);
+        Assert.InRange(compressedSize, 1, 512 * 1024 - 1);
+
+        var store = new ScanStore(Path.Join(temporary, "compact.sqlite"));
+        var scan = NewScan(root);
+        store.Create(scan, new(root, "Fixture", "NTFS", 100_000_000, 50_000_000));
+        var measured = await new DriveScanner(store, Path.Join(temporary, "rules"), "")
+            .RunAsync(scan, _ => { }, CancellationToken.None);
+
+        Assert.Equal(0, measured.Issues);
+        Assert.Equal(0, measured.ReparsePoints);
+        var entry = Assert.Single(store.Files(scan.Id, "all", 10, 0));
+        Assert.Equal(512 * 1024, entry.LogicalBytes);
+        Assert.Equal(compressedSize, entry.AllocatedBytes);
+    }
+
+    [Fact]
+    public void AttributionLoadsValidWildcardRulesAlongsideMalformedFiles()
+    {
+        var rules = Directory.CreateDirectory(Path.Join(temporary, "rules")).FullName;
+        var profiles = Path.Join(temporary, "Profiles");
+        var cache = Directory.CreateDirectory(Path.Join(profiles, "Profile 2", "Cache")).FullName;
+        File.WriteAllText(Path.Join(rules, "broken.json"), "{");
+        File.WriteAllText(Path.Join(rules, "invalid.json"), "[{\"id\":\"missing-paths\"}]");
+        File.WriteAllText(Path.Join(rules, "valid.json"), JsonSerializer.Serialize(new[]
+        {
+            new AppRule("browser-fixture", "Browser Fixture", "Fixture", [],
+                [new(profiles, "Profiles"), new(Path.Join(profiles, "*", "Cache"), "Cache")])
+        }));
+
+        var attribution = new Attribution(rules);
+        var owner = attribution.ScopeOwner(cache);
+        Assert.Equal("browser-fixture", owner?.ApplicationId);
+        Assert.Equal("Cache", owner?.Component);
+        Assert.Equal("Caches & temporary", attribution.DirectoryCategory(cache, "Cache", owner, "Other"));
+        Assert.DoesNotContain(new Attribution(Path.Join(temporary, "missing-rules")).Applications, app => app.Id == "browser-fixture");
     }
 
     [Fact]
@@ -61,16 +148,106 @@ public sealed class StorageTests : IDisposable
         var second = NewScan(drive.Root);
         var folder = new StorageEntry(1, 0, drive.Root, drive.Root, "directory", 0, 0, false, "Other", null, null, null);
         store.Create(first, drive);
-        store.SaveBatch(first.Id, [folder], []);
+        store.SaveBatch(first.Id, [folder, new(2, 1, "before", @"F:\before", "file", 9, 9, false, "Other", null, null, null)],
+            [new(@"F:\unreadable", "Fixture issue")]);
         store.Finish(first with { Status = "completed", FinishedAt = "2026-11-27T00:00:00Z" }, drive);
         store.Create(second, drive);
         store.SaveBatch(second.Id, [folder], []);
         store.Finish(second with { Status = "completed", FinishedAt = "2026-11-28T00:00:00Z" }, drive with { FreeBytes = 600 });
 
         Assert.Null(store.Directory(first.Id, 1, 10, 0));
+        Assert.Empty(store.Categories(first.Id));
         Assert.NotNull(store.Directory(second.Id, 1, 10, 0));
         Assert.Equal(second.Id, store.Latest(drive.Root)!.Id);
         Assert.Equal(new long[] { 700, 600 }, store.History(drive.Root).Select(point => point.FreeBytes));
+        Assert.Empty(store.Applications(second.Id, 10, measuredOnly: true));
+    }
+
+    [Fact]
+    public void ReopeningDiscardsPartialIndexAndReclaimsPages()
+    {
+        var filename = Path.Combine(temporary, "recovery.sqlite");
+        using (var legacy = new SqliteConnection($"Data Source={filename};Pooling=False"))
+        {
+            legacy.Open();
+            using var seed = legacy.CreateCommand();
+            seed.CommandText = """
+                PRAGMA auto_vacuum = NONE;
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+                INSERT INTO settings (name, value) VALUES ('snapshotRetention', 5);
+                """;
+            seed.ExecuteNonQuery();
+        }
+        var drive = new DriveSummary(@"F:\", "Fixture", "NTFS", 100_000, 50_000);
+        var store = new ScanStore(filename);
+        Assert.Equal(5, store.SnapshotRetention());
+        var baseline = NewScan(drive.Root);
+        store.Create(baseline, drive);
+        store.Finish(baseline with { Status = "completed", FinishedAt = DateTimeOffset.UtcNow.ToString("O") }, drive);
+        var partial = NewScan(drive.Root) with { Status = "running" };
+        store.Create(partial, drive);
+        var payload = new string('x', 2048);
+        store.SaveBatch(partial.Id, Enumerable.Range(1, 1500)
+            .Select(i => new StorageEntry(i, 0, $"file-{i}", payload, "file", 1, 1, false, "Other", null, null, null)).ToArray(),
+            [new(@"F:\partial", "Fixture issue")]);
+        SqliteConnection.ClearAllPools();
+        var peakBytes = new FileInfo(filename).Length;
+
+        store = new ScanStore(filename);
+
+        Assert.Equal("interrupted", store.Status(partial.Id)!.Status);
+        Assert.Empty(store.Files(partial.Id, "all", 10, 0));
+        Assert.Equal(baseline.Id, store.Latest(drive.Root)!.Id);
+        using var db = new SqliteConnection($"Data Source={filename}");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM scanIssues";
+        Assert.Equal(0L, command.ExecuteScalar());
+        command.CommandText = "PRAGMA auto_vacuum;";
+        Assert.Equal(2L, command.ExecuteScalar());
+        Assert.True(new FileInfo(filename).Length < peakBytes / 2);
+    }
+
+    [Fact]
+    public void SnapshotDetectsRenameAndSuppressesChangedCoverage()
+    {
+        var store = new ScanStore(Path.Combine(temporary, "snapshots.sqlite"));
+        var drive = new DriveSummary(@"F:\", "Fixture", "NTFS", 100_000, 50_000);
+        var scope = new ScanScope(drive, drive.Root, "volume-fixture");
+        var first = Save("before.bin", 4096, "unchanged");
+        var second = Save("after.bin", 8192, "unchanged");
+        var third = Save("after.bin", 8192, "changed");
+
+        var comparison = store.Comparison(second.Id)!;
+        Assert.Equal(first.Id, comparison.PreviousId);
+        Assert.Null(comparison.Limitation);
+        Assert.Equal(4096, comparison.NetAllocatedBytes);
+        Assert.Equal(1, comparison.Renamed);
+        Assert.Equal(1, comparison.Resized);
+        Assert.Equal("Renamed", Assert.Single(store.Changes(second.Id)).Kind);
+        Assert.Equal(4096, store.Growth(second.Id).Single(growth => growth.Dimension == "Owner").Bytes);
+        Assert.Contains("excluded paths changed", store.Comparison(third.Id)!.Limitation);
+        Assert.Empty(store.Changes(third.Id));
+
+        ScanStatus Save(string name, long bytes, string coverage)
+        {
+            var scan = NewScan(drive.Root);
+            store.CreateScoped(scan, scope);
+            store.SetScanEvidence(scan.Id, "rules-fixture", coverage);
+            store.SaveBatch(scan.Id,
+                [new(2, 1, name, Path.Join(drive.Root, name), "file", bytes, bytes, true, "Other", null, null, null,
+                    Attributes: (long)FileAttributes.System, Identity: "file-fixture")], []);
+            var matches = store.Search(scan.Id, new FileQuery(Mode: "system", Extension: ".bin", MinimumBytes: 4096), 10, 0);
+            Assert.Equal(name, Assert.Single(matches).Name);
+            store.Finish(scan with
+            {
+                Status = "completed",
+                FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
+                AllocatedBytes = bytes
+            }, drive);
+            return scan;
+        }
     }
 
     [Fact]
@@ -171,7 +348,8 @@ public sealed class StorageTests : IDisposable
         Assert.Equal(12288, application.AllocatedBytes);
         Assert.Equal(8192, application.InstallationBytes);
         Assert.Equal(2, application.Files);
-        Assert.Equal(0, applications[1].Files);
+        Assert.Single(applications);
+        Assert.Equal(0, store.Applications(scan.Id, 10)[1].Files);
         Assert.Equal(4096, store.Application(scan.Id, "example")!.Components.Single(item => item.Component == "Cache").Bytes);
         Assert.Equal("cache.bin", Assert.Single(store.Files(scan.Id, "cache", 10, 0)).Name);
         Assert.Equal(12288, new ScanStore(filename).Applications(scan.Id, 10)[0].AllocatedBytes);
@@ -215,6 +393,11 @@ public sealed class StorageTests : IDisposable
 
     [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetCompressedFileSizeW(string path, out uint high);
+
+    [DllImport("wofutil.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int WofIsExternalFile(string path, [MarshalAs(UnmanagedType.Bool)] out bool isExternal,
+        out uint provider, IntPtr info, ref uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct StandardInfo

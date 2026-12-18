@@ -42,6 +42,36 @@
     "paths": [{ "path": "%USERPROFILE%\\.nuget\\packages", "component": "Developer data" }]
   },
   {
+    "id": "cargo", "name": "Cargo", "publisher": "Rust Project",
+    "registryNames": [],
+    "paths": [
+      { "path": "%USERPROFILE%\\.cargo", "component": "Developer data" },
+      { "path": "%CARGO_HOME%", "component": "Developer data" }
+    ]
+  },
+  {
+    "id": "maven", "name": "Apache Maven", "publisher": "Apache Software Foundation",
+    "registryNames": [],
+    "paths": [{ "path": "%USERPROFILE%\\.m2\\repository", "component": "Developer data" }]
+  },
+  {
+    "id": "conda", "name": "Conda", "publisher": "Anaconda",
+    "registryNames": [],
+    "paths": [
+      { "path": "%USERPROFILE%\\.conda", "component": "Developer data" },
+      { "path": "%USERPROFILE%\\anaconda3", "component": "Installation" },
+      { "path": "%USERPROFILE%\\miniconda3", "component": "Installation" }
+    ]
+  },
+  {
+    "id": "jetbrains", "name": "JetBrains IDEs", "publisher": "JetBrains",
+    "registryNames": [],
+    "paths": [
+      { "path": "%APPDATA%\\JetBrains", "component": "Developer data" },
+      { "path": "%LOCALAPPDATA%\\JetBrains\\*\\caches", "component": "Cache" }
+    ]
+  },
+  {
     "id": "ollama", "name": "Ollama", "publisher": "Ollama",
     "registryNames": ["Ollama"],
     "paths": [

@@ -2,121 +2,87 @@
   <img src="frontend/public/apple-touch-icon.png" alt="Windocean Clean app icon" width="84" height="84">
 </p>
 
-<h1 align="center">Windocean Clean</h1>
+# Windocean Clean
 
-<p align="center"><strong>See where your disk space goes.</strong></p>
+Windocean Clean is a native, offline storage analyzer. It measures accessible files, explains which applications own the allocation, and compares repeated scans of the same drive or folder. The desktop apps keep metadata in local SQLite indexes and scan with the current user's permissions.
 
-<p align="center">
-  A Windows x64 desktop app for finding large files, inspecting app storage, and tracking drive usage across scans.
-</p>
+## Download for Windows
 
-<p align="center">
-  <a href="https://github.com/vutikurishanmukha9/WindOcean/actions/workflows/windows.yml"><img src="https://github.com/vutikurishanmukha9/WindOcean/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows build status"></a>
-</p>
+**[Download Windocean Clean for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/latest/download/Windocean-Clean-win-x64.zip)** · [Release notes and checksums](https://github.com/vutikurishanmukha9/WindOcean/releases)
 
-<p align="center">
-  <a href="#run-the-windows-app">Windows app</a> ·
-  <a href="#try-the-browser-demo">Browser demo</a> ·
-  <a href="#package-a-windows-download">Package a download</a> ·
-  <a href="#how-windocean-measures-storage">How it measures storage</a>
-</p>
+Extract the entire ZIP to a folder and double-click **Windocean.exe**. The portable app includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. The GitHub build is unsigned, so Windows may show a SmartScreen prompt.
 
-## What you can find
+## Windows
 
-| View | What it shows |
-| --- | --- |
-| **Overview and treemap** | Drive capacity, storage by category, and the files and folders that account for the most disk space. |
-| **Applications** | Allocated space in installation folders and recognized app data, including caches and extensions. |
-| **Large files and developer storage** | Size-ranked files, dependency folders, and recognized developer data such as virtual disks. |
-| **Scan history** | Drive usage at each completed scan, so you can see when storage grew. |
+To build and launch the Windows desktop app from source, use PowerShell 7 and the .NET 10 SDK.
 
-> Scans are read-only. Windocean runs with your Windows user permissions and keeps scan metadata and history on your PC.
-
-## Run the Windows app
-
-| Requirement | Details |
-| --- | --- |
-| Operating system | Windows 10 or 11, x64 |
-| Desktop runtime | [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download) |
-| Build tools | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and [Node.js](https://nodejs.org/) 22.12 or newer |
-
-From a PowerShell 7 terminal:
-
-```powershell
-git clone https://github.com/vutikurishanmukha9/WindOcean.git
-cd WindOcean
+~~~powershell
 .\scripts\Start-Windocean.ps1
-```
+~~~
 
-This builds the frontend and opens the Windows app. Choose a drive and select **Scan drive**. After it finishes, open **Overview** or **Applications** to drill into the results. **Scan coverage** shows inaccessible paths and entries the scanner skipped. Canceling a scan keeps the last completed result available.
+Choose a drive or folder and select **Scan**. Use the treemap or **Files and folders** to inspect large items. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
 
-### If you already have a package
+Open **What changed** after a comparable scan to see changes by application, folder, and tracked project. Select a group to inspect the paths behind it. Add tracked project folders in **Settings**. Comparable whole-volume scans show the change in used space alongside the indexed change and the unexplained difference.
 
-- **Installer** Run the Windows setup executable, then open **Windocean Clean** from the Start menu.
-- **Portable ZIP** Extract the full archive to a folder and run **Windocean.exe**.
+Open **Recovery**, choose Docker build cache or NuGet HTTP cache, and select **Preview**. Review the items and approve removal to run the action. WindOcean measures the cache and Windows free space again and saves both results in the **Timeline**. Docker recovery uses the local Docker Desktop Linux engine and supports up to 200 private, unused build-cache records per preview. Docker's cache measurement is inside its Linux engine. WindOcean displays the observed Windows drive change separately. NuGet recovery uses the standard local HTTP cache.
 
-The packages include the .NET runtime. WebView2 renders the app’s interface inside its own window. The app works offline once that runtime is available.
+Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The native app stores its index in **%LOCALAPPDATA%\Windocean Clean\storage.sqlite**. Set **WINDOCEAN_DATA_DIRECTORY** before launch to use a different folder.
 
-## Try the browser demo
-
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
-
-Open the Vite URL in your browser and expand **Interactive demo**. Choose a sample drive and try a simulated scan. For an example of application attribution, select **Applications → Visual Studio Code** from the Windows sample drive and compare the installation with the storage it uses elsewhere.
-
-## Package a Windows download
-
-Run from the repository root on Windows:
-
-```powershell
-.\scripts\Build-DownloadPage.ps1
-```
-
-The script builds a self-contained Windows x64 app and stages the download site under `frontend/dist`. The portable ZIP and its SHA-256 metadata are written to `frontend/dist/downloads`. When `ISCC.exe` is on `PATH` or provided with `-InnoCompiler`, the site also includes a Windows installer.
-
-Preview the packaged site and test its download links:
-
-```powershell
-cd frontend
-npm run preview
-```
-
-For a standalone desktop build, run [`Publish-Windocean.ps1`](scripts/Publish-Windocean.ps1). It writes the executable and runtime files to `artifacts/win-x64`.
-
-## How Windocean measures storage
-
-| Measurement | What it represents |
-| --- | --- |
-| **Drive usage** | Used space reported by Windows for the entire volume. |
-| **Indexed allocation** | Disk space occupied by the accessible files Windocean measured. Shared hard-linked allocation is counted once. |
-| **Logical size** | The length of a file’s main data stream. |
-| **Attributed storage** | Indexed allocation matched to recognized app directories or registered installation paths. Files with unclear ownership stay unattributed. |
-
-Filesystem metadata, protected paths, and linked or offline entries can account for differences between Windows drive usage and the scan total. The scanner records coverage alongside the results.
-
-Windocean keeps the latest completed file index and usage history in `%LOCALAPPDATA%\Windocean Clean\storage.sqlite`. Set `WINDOCEAN_DATA_DIRECTORY` before launch to choose another local folder.
-
-## Development
-
-```powershell
-dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj
+~~~powershell
+dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
 .\scripts\Publish-Windocean.ps1
-.\scripts\Test-LocalAgent.ps1
-```
+.\scripts\Test-WindowsDesktop.ps1
+~~~
 
-The smoke test starts the published app in headless mode and scans a synthetic Windows drive fixture.
+The standalone publish writes a self-contained app to **artifacts/native-win-x64**. Run **Windocean.exe** from that folder. To build an x64 MSI, run **scripts/Package-WindowsMsi.ps1** with WiX 5 or newer. Pass a signing certificate thumbprint and RFC 3161 timestamp URL to sign the executable and installer with SignTool. A separate **scripts/Build-DownloadPage.ps1** packages the portable ZIP and, when Inno Setup is available, the per-user setup executable for the download site.
+
+Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
+
+To publish a GitHub download, push a stable version tag such as `v0.2.0` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow tests the app and attaches the portable ZIP and its SHA-256 checksum to the release.
+
+## macOS
+
+The SwiftUI source targets Apple silicon and macOS 14 or later. Build and test with Xcode and Swift 6 on a Mac.
+
+~~~sh
+swift test --package-path macos
+bash scripts/Package-Mac.sh
+open "artifacts/macos/Windocean Clean.app"
+~~~
+
+The packaging script builds a local app bundle and DMG. For distribution, set **WINDOCEAN_MAC_SIGN_IDENTITY** to a Developer ID Application identity and **WINDOCEAN_NOTARY_PROFILE** to a stored Notary Tool keychain profile. The app stores metadata under **~/Library/Application Support/Windocean Clean**. The **Coverage** view shows skipped and unreadable paths and points to macOS Full Disk Access settings. JSON export omits full paths.
+
+## Storage accounting
+
+| Measurement | Meaning |
+| --- | --- |
+| Volume used | Total capacity minus free space reported by the operating system. On APFS it can describe a shared container. |
+| Indexed allocation | Allocated blocks reported for accessible files in the selected scope. Hard-linked allocation counts once. |
+| Logical size | File length. Sparse and compressed files can have a different allocated size. |
+| Unexplained usage | The difference between a comparable whole-volume reading and indexed allocation, when that calculation is available. Protected paths and filesystem overhead can contribute. APFS clones, snapshots, and shared extents prevent a reliable physical reconciliation. |
+| Observed growth | The change in measured allocation between consecutive scans with a matching scope, volume identity, rule version, and coverage. |
+
+The index retains the latest detailed file list and up to 30 summaries with bounded change records per scope. Use **Settings** to keep fewer summaries. Cancelled or interrupted scans leave the last completed index available. Scan results are observations collected over time. They cannot identify which process wrote a file or establish how much space deletion would recover.
+
+Windows ownership uses uninstall registry locations and versioned path rules. macOS ownership uses application bundle IDs and known paths. Both preserve ambiguous claims as shared or unattributed. Application discovery and APFS accounting still require validation on their target platforms.
+
+## Browser demo
+
+The separate download site uses sample data. Run **npm ci** and **npm run dev** from **frontend** to try the demo in a browser.
+
+## Project layout
 
 | Directory | Contents |
 | --- | --- |
-| [`frontend/`](frontend/) | React and TypeScript interface, interactive demo, and download page. |
-| [`backend/Windocean/`](backend/Windocean/) | Windows Forms host, local scanner, and SQLite index. |
-| [`backend/Windocean.Tests/`](backend/Windocean.Tests/) | Tests for measurement, attribution, and scan storage. |
-| [`rules/`](rules/) | Browser and developer-tool attribution rules. |
-| [`scripts/`](scripts/) · [`installer/`](installer/) | Build, packaging, smoke-test scripts, and the Inno Setup definition. |
+| [backend/Windocean](backend/Windocean) | Windows WPF shell, Win32 scanner, attribution, and SQLite storage |
+| [backend/Windocean.Tests](backend/Windocean.Tests) | Windows measurement, migration, and snapshot tests |
+| [macos](macos) | SwiftUI shell, Darwin scanner, SQLite storage, and fixture tests |
+| [shared/schemas](shared/schemas) | Common JSON report schema |
+| [rules](rules) | Windows application and developer path rules |
+| [installer](installer) and [scripts](scripts) | Launch, publish, package, and smoke-test tooling |
+
+Scanning is read-only. Windows recovery requires a separate preview and confirmation. Duplicate hashing, process monitoring, forecasting, and the local assistant are later roadmap phases. See the [desktop privacy and accounting notes](shared/docs/desktop-privacy.md) for the storage and release boundaries.
 
 ## License
 
-Windocean Clean is released under the [MIT License](LICENSE). The [font licenses](frontend/public/licenses/) are included separately.
+Windocean Clean is released under the [MIT License](LICENSE). The demo includes [separate font licenses](frontend/public/licenses/).

@@ -1,7 +1,12 @@
 [CmdletBinding()]
 param(
     [string]$Dotnet = 'dotnet',
-    [string]$InnoCompiler
+    [string]$InnoCompiler,
+    [string]$InnoSignCommand,
+    [string]$SignTool = 'signtool.exe',
+    [string]$CertificateThumbprint,
+    [string]$TimestampUrl,
+    [switch]$RequireSigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +21,11 @@ $compiler = if ($InnoCompiler) {
 } else {
     (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 }
+if ($InnoSignCommand -and !$compiler) { throw 'Inno Setup is required when signing the Windows installer.' }
+if ($RequireSigned -and (!$compiler -or !$InnoSignCommand)) {
+    throw 'A signed download release requires Inno Setup and its signing command.'
+}
+if ($InnoSignCommand) { $null = Get-Command $SignTool -ErrorAction Stop }
 
 New-Item -Path $artifacts -ItemType Directory -Force | Out-Null
 $artifacts = (Resolve-Path -LiteralPath $artifacts).Path
@@ -24,15 +34,25 @@ New-Item -Path $staging -ItemType Directory | Out-Null
 
 try {
     $payload = Join-Path $staging 'win-x64'
-    & (Join-Path $PSScriptRoot 'Publish-Windocean.ps1') -Dotnet $Dotnet -OutputDirectory $payload
+    $publish = @{
+        Dotnet = $Dotnet; OutputDirectory = $payload; SignTool = $SignTool
+        CertificateThumbprint = $CertificateThumbprint; TimestampUrl = $TimestampUrl; RequireSigned = $RequireSigned
+    }
+    & (Join-Path $PSScriptRoot 'Publish-Windocean.ps1') @publish
 
     $files = [ordered]@{}
     if ($compiler) {
         $installerName = "Windocean-Clean-$version-win-x64-setup"
         $installer = Join-Path $projectRoot 'installer/Windocean.iss'
-        & $compiler "/DPayloadDirectory=$payload" "/DReleaseVersion=$version" "/O$staging" "/F$installerName" $installer
+        $signing = @()
+        if ($InnoSignCommand) { $signing = @('/DReleaseSigning', "/SWindoceanRelease=$InnoSignCommand") }
+        & $compiler "/DPayloadDirectory=$payload" "/DReleaseVersion=$version" "/O$staging" "/F$installerName" @signing $installer
         if ($LASTEXITCODE -ne 0) { throw 'The Windows installer could not be compiled.' }
         $files['installer'] = Join-Path $staging "$installerName.exe"
+        if ($InnoSignCommand) {
+            & $SignTool verify /pa /tw $files['installer']
+            if ($LASTEXITCODE -ne 0) { throw 'Windows installer signature or timestamp verification failed.' }
+        }
     }
 
     $portable = Join-Path $staging "Windocean-Clean-$version-win-x64.zip"
@@ -42,6 +62,11 @@ try {
 
     Push-Location $frontend
     try {
+        if (!(Test-Path 'node_modules/.package-lock.json') -or
+            (Get-Item 'package-lock.json').LastWriteTimeUtc -gt (Get-Item 'node_modules/.package-lock.json').LastWriteTimeUtc) {
+            & npm.cmd ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'Website dependency installation failed.' }
+        }
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'The download page build failed.' }
     }

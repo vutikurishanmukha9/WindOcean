@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Windocean Clean" Manufacturer="Windocean" Version="$(var.ReleaseVersion)"
+           UpgradeCode="{813E2ACF-B689-4FEC-9869-1D8D2E3D9A72}" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Windocean Clean is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Windocean Clean"/>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuEntry" Guid="{1D9D55C9-8F63-4C78-AE96-AE9F72240616}">
+        <Shortcut Id="WindoceanStart" Name="Windocean Clean" Target="[INSTALLFOLDER]Windocean.exe"
+                  WorkingDirectory="INSTALLFOLDER"/>
+        <RegistryValue Root="HKLM" Key="Software\Windocean\Installer" Name="Installed" Value="1" Type="integer" KeyPath="yes"/>
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Desktop">
+      <ComponentGroupRef Id="DesktopFiles"/>
+      <ComponentRef Id="StartMenuEntry"/>
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="DesktopFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDirectory)\**"/>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

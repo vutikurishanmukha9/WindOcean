@@ -1,0 +1,295 @@
+import Foundation
+
+public struct StorageIndex: Sendable {
+    private let folder: URL
+    private let filename: URL
+    private static let scanColumns = """
+        id, root, finished, allocated, files, folders, unreadable, skipped, total, available, wholeVolume, sharedCapacity, rules
+        """
+    private static let entryColumns = """
+        path, parent, name, directory, logical, allocated, modified, hidden, system, owner, component, evidence, identity, hardlinked
+        """
+
+    public init(folder: URL) throws {
+        self.folder = folder.standardizedFileURL
+        filename = self.folder.appendingPathComponent("storage.sqlite")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let db = try Database(filename)
+        try db.script("""
+            PRAGMA journal_mode = WAL;
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS scans (
+              id TEXT PRIMARY KEY, root TEXT NOT NULL, finished REAL NOT NULL, allocated INTEGER NOT NULL,
+              files INTEGER NOT NULL, folders INTEGER NOT NULL, unreadable INTEGER NOT NULL, skipped INTEGER NOT NULL,
+              total INTEGER, available INTEGER, wholeVolume INTEGER NOT NULL, sharedCapacity INTEGER NOT NULL,
+              rules TEXT NOT NULL, volume TEXT, filesystem TEXT NOT NULL, skipSignature TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS scan_scope ON scans(root, finished DESC);
+            CREATE TABLE IF NOT EXISTS entries (
+              scanID TEXT NOT NULL, path TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, directory INTEGER NOT NULL,
+              logical INTEGER NOT NULL, allocated INTEGER NOT NULL, modified REAL, hidden INTEGER NOT NULL,
+              system INTEGER NOT NULL, owner TEXT, component TEXT, evidence TEXT, identity TEXT, hardlinked INTEGER NOT NULL,
+              PRIMARY KEY(scanID, path)
+            );
+            CREATE INDEX IF NOT EXISTS entry_folder ON entries(scanID, parent, allocated DESC);
+            CREATE INDEX IF NOT EXISTS entry_size ON entries(scanID, allocated DESC);
+            CREATE INDEX IF NOT EXISTS entry_owner ON entries(scanID, owner, allocated DESC) WHERE directory = 0;
+            CREATE TABLE IF NOT EXISTS issues (scanID TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS issue_scan ON issues(scanID);
+            CREATE TABLE IF NOT EXISTS comparisons (
+              scanID TEXT PRIMARY KEY, previousID TEXT NOT NULL, reason TEXT, allocated INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS changes (
+              scanID TEXT NOT NULL, kind TEXT NOT NULL, previousPath TEXT, currentPath TEXT, allocated INTEGER NOT NULL, owner TEXT
+            );
+            CREATE INDEX IF NOT EXISTS changes_scan ON changes(scanID);
+            PRAGMA user_version = 1;
+            COMMIT;
+            """)
+    }
+
+    public func scan(_ scope: ScanScope, keep: Int64 = 30,
+        progress: @Sendable (ScanProgress) -> Void = { _ in }) throws -> ScanSummary {
+        let excluded = folder.resolvingSymlinksInPath().path
+        let selected = scope.scannedURL.path
+        if selected == excluded || selected.hasPrefix(excluded + "/") {
+            throw StorageFailure("Choose a folder outside the Windocean index.")
+        }
+        let db = try Database(filename)
+        try db.script("BEGIN IMMEDIATE;")
+        do {
+            let id = UUID().uuidString
+            let insert = try db.prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            let coverage = try MacStorage.walk(scope, excluding: folder, append: { entry in
+                try insert.write([.text(id), .text(entry.path), .text(entry.parent), .text(entry.name), .flag(entry.directory),
+                    .number(entry.logical), .number(entry.allocated), .date(entry.modified), .flag(entry.hidden), .flag(entry.system),
+                    .optional(entry.owner), .optional(entry.component), .optional(entry.evidence), .optional(entry.identity),
+                    .flag(entry.hardlinked)])
+            }, report: progress)
+            try Task.checkCancellation()
+            let refreshed = try MacStorage.describe(scope.root)
+            guard refreshed.volumeKey == scope.volumeKey && refreshed.device == scope.device else {
+                throw StorageFailure("The volume changed while the scan was running.")
+            }
+            let summary = ScanSummary(id: id, root: scope.root.path, finished: .now, allocated: coverage.allocated,
+                files: coverage.files, folders: coverage.folders, unreadable: coverage.unreadable, skipped: coverage.skipped,
+                total: refreshed.capacity, available: refreshed.available, wholeVolume: scope.wholeVolume,
+                sharedCapacity: scope.sharedCapacity, rules: MacStorage.rules)
+            if let previous = try previousScope(db, summary.root) {
+                try compare(db, current: summary, previous: previous, scope: scope, coverage: coverage)
+            }
+            try db.write("INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                .text(id), .text(summary.root), .date(summary.finished), .number(summary.allocated), .number(summary.files),
+                .number(summary.folders), .number(summary.unreadable), .number(summary.skipped), .optional(summary.total),
+                .optional(summary.available), .flag(summary.wholeVolume), .flag(summary.sharedCapacity), .text(summary.rules),
+                .optional(scope.volumeKey), .text(scope.filesystem), .text(coverage.signature)
+            ])
+            for issue in coverage.issues {
+                try db.write("INSERT INTO issues VALUES (?, ?, ?)", [.text(id), .text(issue.path), .text(issue.reason)])
+            }
+            try db.write("DELETE FROM entries WHERE scanID IN (SELECT id FROM scans WHERE root = ? AND id <> ?)",
+                [.text(summary.root), .text(id)])
+            try db.write("""
+                DELETE FROM scans WHERE id IN (
+                  SELECT id FROM scans WHERE root = ? ORDER BY finished DESC, rowid DESC LIMIT -1 OFFSET ?
+                )
+                """, [.text(summary.root), .number(max(2, min(30, keep)))])
+            try db.script("""
+                DELETE FROM issues WHERE scanID NOT IN (SELECT id FROM scans);
+                DELETE FROM changes WHERE scanID NOT IN (SELECT id FROM scans);
+                DELETE FROM comparisons WHERE scanID NOT IN (SELECT id FROM scans);
+                """)
+            try Task.checkCancellation()
+            try db.script("COMMIT;")
+            return summary
+        } catch {
+            try? db.script("ROLLBACK;")
+            throw error
+        }
+    }
+
+    public func history(_ root: String) throws -> [ScanSummary] {
+        try Database(filename).read("""
+            SELECT \(Self.scanColumns) FROM scans WHERE root = ? ORDER BY finished DESC, rowid DESC LIMIT 30
+            """, [.text(root)]) {
+            ScanSummary(id: $0.text(0)!, root: $0.text(1)!, finished: $0.date(2)!, allocated: $0.number(3),
+                files: $0.number(4), folders: $0.number(5), unreadable: $0.number(6), skipped: $0.number(7),
+                total: $0.optionalNumber(8), available: $0.optionalNumber(9), wholeVolume: $0.flag(10),
+                sharedCapacity: $0.flag(11), rules: $0.text(12)!)
+        }
+    }
+
+    public func entries(_ scan: String, folder: String, offset: Int64 = 0, limit: Int64 = 201) throws -> [IndexedEntry] {
+        try Database(filename).read("""
+            SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND parent = ?
+            ORDER BY allocated DESC, path LIMIT ? OFFSET ?
+            """, [.text(scan), .text(folder), .number(limit), .number(offset)], decode: entry)
+    }
+
+    public func search(_ scan: String, _ query: FileQuery, offset: Int64 = 0) throws -> [IndexedEntry] {
+        let suffix = query.ext.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let location = query.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let condition = switch query.mode {
+        case .files: "directory = 0"
+        case .hidden: "hidden = 1"
+        case .system: "system = 1"
+        case .developer: "component = 'Developer data'"
+        }
+        return try Database(filename).read("""
+            SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND \(condition) AND allocated >= ?
+              AND (?3 = '' OR instr(lower(path), lower(?3)) > 0)
+              AND (?4 = '' OR (directory = 0 AND lower(substr(name, -length(?4))) = lower(?4)))
+              AND (?5 = '' OR instr(lower(owner), lower(?5)) > 0)
+              AND (?6 = '' OR path = ?6 OR instr(path, ?7) = 1)
+              AND (?8 IS NULL OR modified < ?8)
+            ORDER BY allocated DESC, path LIMIT 201 OFFSET ?9
+            """, [.text(scan), .number(query.minimum), .text(query.text), .text(suffix.isEmpty ? "" : "." + suffix),
+                .text(query.owner), .text(location), .text(location.hasSuffix("/") ? location : location + "/"),
+                .date(query.modifiedBefore), .number(offset)], decode: entry)
+    }
+
+    public func applications(_ scan: String) throws -> [ApplicationFootprint] {
+        try Database(filename).read("""
+            SELECT owner, sum(logical), sum(allocated) FROM entries WHERE scanID = ? AND owner IS NOT NULL AND directory = 0
+            GROUP BY owner ORDER BY sum(allocated) DESC, owner LIMIT 250
+            """, [.text(scan)]) { ApplicationFootprint(owner: $0.text(0)!, logical: $0.number(1), allocated: $0.number(2)) }
+    }
+
+    public func applicationEntries(_ scan: String, owner: String) throws -> [IndexedEntry] {
+        try Database(filename).read("""
+            SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND owner = ? AND directory = 0
+            ORDER BY allocated DESC, path LIMIT 30
+            """, [.text(scan), .text(owner)], decode: entry)
+    }
+
+    public func issues(_ scan: String) throws -> [ScanIssue] {
+        try Database(filename).read("SELECT path, reason FROM issues WHERE scanID = ?", [.text(scan)]) {
+            ScanIssue(path: $0.text(0)!, reason: $0.text(1)!)
+        }
+    }
+
+    public func comparison(_ scan: String) throws -> SnapshotComparison? {
+        let db = try Database(filename)
+        let rows = try db.read("SELECT previousID, reason, allocated FROM comparisons WHERE scanID = ?", [.text(scan)]) {
+            ($0.text(0)!, $0.text(1), $0.optionalNumber(2))
+        }
+        guard let (previous, reason, bytes) = rows.first else { return nil }
+        let changes = try db.read("""
+            SELECT kind, previousPath, currentPath, allocated, owner FROM changes WHERE scanID = ?
+            ORDER BY abs(allocated) DESC, coalesce(currentPath, previousPath), kind
+            """, [.text(scan)]) {
+            SnapshotChange(kind: $0.text(0)!, previousPath: $0.text(1), currentPath: $0.text(2),
+                allocated: $0.number(3), owner: $0.text(4))
+        }
+        return SnapshotComparison(previousID: previous, reason: reason, allocated: bytes, changes: changes)
+    }
+
+    public func report(_ summary: ScanSummary) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let changes = try comparison(summary.id)
+        let unexplained: Int64?
+        if summary.wholeVolume, !summary.sharedCapacity, let total = summary.total, let free = summary.available,
+           total - free >= summary.allocated {
+            unexplained = total - free - summary.allocated
+        } else { unexplained = nil }
+        let report = Report(version: 1, platform: "macos", scanId: summary.id, finishedAt: summary.finished,
+            files: summary.files, directories: summary.folders, allocatedBytes: summary.allocated,
+            unreadablePaths: summary.unreadable, skippedPaths: summary.skipped, wholeVolume: summary.wholeVolume,
+            volumeTotalBytes: summary.total, volumeFreeBytes: summary.available, unknownVolumeBytes: unexplained, ruleVersion: summary.rules,
+            applications: try applications(summary.id), observedChange: changes?.allocated, comparisonNote: changes?.reason)
+        return try encoder.encode(report)
+    }
+
+    private func entry(_ row: Statement) -> IndexedEntry {
+        IndexedEntry(path: row.text(0)!, parent: row.text(1)!, name: row.text(2)!, directory: row.flag(3),
+            logical: row.number(4), allocated: row.number(5), modified: row.date(6), hidden: row.flag(7),
+            system: row.flag(8), owner: row.text(9), component: row.text(10), evidence: row.text(11),
+            identity: row.text(12), hardlinked: row.flag(13))
+    }
+
+    private func previousScope(_ db: Database, _ root: String) throws -> PreviousScope? {
+        try db.read("""
+            SELECT id, volume, filesystem, rules, skipSignature, unreadable FROM scans WHERE root = ?
+            ORDER BY finished DESC, rowid DESC LIMIT 1
+            """, [.text(root)]) {
+            PreviousScope(id: $0.text(0)!, volume: $0.text(1), filesystem: $0.text(2)!, rules: $0.text(3)!,
+                skips: $0.text(4)!, unreadable: $0.number(5))
+        }.first
+    }
+
+    private func compare(_ db: Database, current: ScanSummary, previous: PreviousScope, scope: ScanScope,
+        coverage: ScanCoverage) throws {
+        let reason: String?
+        if scope.volumeKey == nil || previous.volume != scope.volumeKey || previous.filesystem != scope.filesystem {
+            reason = "The volume identity or filesystem could not be matched."
+        } else if previous.rules != current.rules {
+            reason = "The attribution rules changed."
+        } else if previous.unreadable != current.unreadable || previous.skips != coverage.signature {
+            reason = "Scan coverage changed. Growth is unknown."
+        } else { reason = nil }
+        try db.write("INSERT INTO comparisons(scanID, previousID, reason) VALUES (?, ?, ?)",
+            [.text(current.id), .text(previous.id), .optional(reason)])
+        guard reason == nil else { return }
+        try db.write("""
+            CREATE TEMP TABLE compared AS
+            WITH items AS (
+              SELECT *, row_number() OVER (PARTITION BY scanID, identity ORDER BY path) AS representative,
+                sum(allocated) OVER (PARTITION BY scanID, identity) AS bytes
+              FROM entries WHERE scanID IN (?1, ?2) AND directory = 0 AND hardlinked = 1
+            )
+            SELECT scanID, path, identity, logical, allocated, owner FROM entries
+            WHERE scanID IN (?1, ?2) AND directory = 0 AND hardlinked = 0
+            UNION ALL
+            SELECT scanID, path, identity, logical, bytes, 'Shared' FROM items WHERE representative = 1
+            """, [.text(current.id), .text(previous.id)])
+        try db.script("CREATE INDEX temp.compared_identity ON compared(scanID, identity);")
+        try db.write("""
+            CREATE TEMP TABLE differences AS
+            SELECT CASE WHEN o.path IS NULL THEN 'Added' WHEN o.path <> n.path THEN 'Renamed' ELSE 'Resized' END AS kind,
+              o.path AS previousPath, n.path AS currentPath, n.allocated - coalesce(o.allocated, 0) AS allocated, n.owner AS owner
+            FROM compared n LEFT JOIN compared o ON o.scanID = ?2 AND o.identity = n.identity
+            WHERE n.scanID = ?1 AND (o.path IS NULL OR o.path <> n.path OR o.allocated <> n.allocated OR o.logical <> n.logical)
+            UNION ALL
+            SELECT 'Removed', o.path, NULL, -o.allocated, o.owner FROM compared o
+            WHERE o.scanID = ?2 AND NOT EXISTS (SELECT 1 FROM compared n WHERE n.scanID = ?1 AND n.identity = o.identity)
+            """, [.text(current.id), .text(previous.id)])
+        try db.write("UPDATE comparisons SET allocated = (SELECT coalesce(sum(allocated), 0) FROM differences) WHERE scanID = ?",
+            [.text(current.id)])
+        try db.write("""
+            INSERT INTO changes SELECT ?, kind, previousPath, currentPath, allocated, owner
+            FROM differences ORDER BY abs(allocated) DESC, coalesce(currentPath, previousPath), kind LIMIT 200
+            """, [.text(current.id)])
+    }
+
+    private struct PreviousScope {
+        let id: String
+        let volume: String?
+        let filesystem: String
+        let rules: String
+        let skips: String
+        let unreadable: Int64
+    }
+
+    private struct Report: Codable {
+        let version: Int
+        let platform: String
+        let scanId: String
+        let finishedAt: Date
+        let files: Int64
+        let directories: Int64
+        let allocatedBytes: Int64
+        let unreadablePaths: Int64
+        let skippedPaths: Int64
+        let wholeVolume: Bool
+        let volumeTotalBytes: Int64?
+        let volumeFreeBytes: Int64?
+        let unknownVolumeBytes: Int64?
+        let ruleVersion: String
+        let applications: [ApplicationFootprint]
+        let observedChange: Int64?
+        let comparisonNote: String?
+    }
+}

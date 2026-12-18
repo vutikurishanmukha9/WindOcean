@@ -65,7 +65,7 @@ export function demoEntries(root: string) {
 export function demoDetails(root: string, id: string): AppDetails | undefined {
   const application = demoApps(root).find(app => app.id === id)
   if (!application) return
-  const rest = application.allocatedBytes - application.installationBytes
+  const rest = Math.max(0, application.allocatedBytes - application.installationBytes)
   const breakdown: [string, number][] = id === 'vscode'
     ? [['Extensions', 4.5 * gb], ['Workspace storage', 3.8 * gb], ['Cache', 4.7 * gb], ['Logs', 0.7 * gb]]
     : [['Application data', rest * 0.8], ['Cache', rest * 0.2]]

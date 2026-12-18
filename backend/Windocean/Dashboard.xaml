@@ -1,0 +1,441 @@
+<Window x:Class="Windocean.Dashboard"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Windocean"
+        Title="Windocean Clean" Width="1200" Height="820" MinWidth="820" MinHeight="650"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="14"
+        Background="{DynamicResource PageBackground}" Foreground="{DynamicResource TextBrush}"
+        Loaded="OnLoaded" Closing="OnClosing"
+        PreviewKeyDown="OnKeyDown">
+    <Window.Resources>
+        <local:ByteSizeConverter x:Key="Bytes"/>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Muted" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="19"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,9"/>
+        </Style>
+        <Style x:Key="Metric" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="27"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Padding" Value="15"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="SelectionMode" Value="Single"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="GridLinesVisibility" Value="None"/>
+            <Setter Property="RowHeight" Value="31"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="RowBackground" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="AlternatingRowBackground" Value="{DynamicResource PageBackground}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="EnableRowVirtualization" Value="True"/>
+            <Setter Property="EnableColumnVirtualization" Value="True"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Padding" Value="8,8"/>
+            <Setter Property="Background" Value="{DynamicResource PageBackground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="13,8"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,16">
+            <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="125" VerticalAlignment="Center"
+                      AutomationProperties.Name="Appearance" SelectionChanged="ThemeChanged">
+                <ComboBoxItem Content="System theme"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/>
+            </ComboBox>
+            <StackPanel>
+                <TextBlock Text="Windocean Clean" FontSize="31" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource Muted}" Text="Storage analysis for this PC. Scans read file metadata and keep the index on this device."/>
+            </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,14">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="FolderPicker" Content="Choose _folder…" Click="ChooseFolder"/>
+                    <Button x:Name="RunScan" Content="_Scan" Style="{StaticResource Primary}" Click="Scan"/>
+                    <Button x:Name="CancelScan" Content="_Cancel" Click="Cancel" IsEnabled="False"/>
+                    <Button x:Name="ExportReport" Content="_Export…" Click="Export" Margin="0"/>
+                </StackPanel>
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <ComboBox x:Name="Drives" Width="210" AutomationProperties.Name="Scan drive"
+                                  SelectionChanged="DriveChanged"/>
+                        <CheckBox x:Name="OtherDrives" Content="Show removable drives" VerticalAlignment="Center"
+                                  Margin="10,0,0,0" Checked="DriveOptionsChanged" Unchecked="DriveOptionsChanged"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ScopeName" Style="{StaticResource Muted}" Margin="0,5,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <TabControl x:Name="Navigation" Grid.Row="2" Padding="0" BorderThickness="0" Background="Transparent"
+                    SelectionChanged="TabChanged">
+            <TabItem Header="_What changed">
+                <Grid Margin="0,14,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Content="_Review recovery" Click="ShowRecovery"/>
+                        <StackPanel>
+                            <TextBlock Text="What changed?" Style="{StaticResource Heading}"/>
+                            <TextBlock x:Name="InvestigationSummary" Style="{StaticResource Muted}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <UniformGrid Grid.Row="1" Columns="3" Margin="0,0,0,12">
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock x:Name="IndexedChangeLabel" Text="Indexed change" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="IndexedChange" Style="{StaticResource Metric}"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock x:Name="VolumeChangeLabel" Text="Volume used change" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="VolumeChange" Style="{StaticResource Metric}"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}" Margin="0"><StackPanel>
+                            <TextBlock x:Name="UnexplainedChangeLabel" Text="Unexplained change" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="UnexplainedChange" Style="{StaticResource Metric}"/>
+                        </StackPanel></Border>
+                    </UniformGrid>
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.55*"/></Grid.ColumnDefinitions>
+                        <DockPanel Margin="0,0,10,0">
+                            <TextBlock DockPanel.Dock="Top" Text="Applications, projects and folders" Style="{StaticResource Heading}" Margin="0,0,0,6"/>
+                            <DataGrid x:Name="InvestigationGroups" SelectionChanged="InvestigationGroupChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Group" Binding="{Binding Dimension}" Width="78"/>
+                                    <DataGridTextColumn Header="Name or path" Binding="{Binding Label}" Width="*"/>
+                                    <DataGridTextColumn x:Name="InvestigationBytesColumn" Header="Net change" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="105"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                        <DockPanel Grid.Column="1">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="_Reveal path" Click="RevealChange"/>
+                                <Button DockPanel.Dock="Right" Content="Show _all" Click="ShowAllChanges"/>
+                                <TextBlock x:Name="InvestigationEvidenceTitle" Text="Changed paths" VerticalAlignment="Center" Style="{StaticResource Heading}"/>
+                            </DockPanel>
+                            <DataGrid x:Name="InvestigationPaths">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Change" Binding="{Binding Kind}" Width="94"/>
+                                    <DataGridTextColumn Header="Previous path" Binding="{Binding BeforePath}" Width="*"/>
+                                    <DataGridTextColumn Header="Current path" Binding="{Binding AfterPath}" Width="*"/>
+                                    <DataGridTextColumn x:Name="InvestigationPathBytesColumn" Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource Bytes}}" Width="105"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Grid>
+                </Grid>
+            </TabItem>
+            <TabItem Header="_Overview">
+                <Grid Margin="0,13,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <UniformGrid Columns="4" Margin="0,0,0,14">
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock Text="Volume used" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="VolumeUsed" Style="{StaticResource Metric}"/>
+                            <TextBlock x:Name="VolumeFree" Style="{StaticResource Muted}"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock Text="Indexed allocation" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="Indexed" Style="{StaticResource Metric}"/>
+                            <TextBlock x:Name="FileCount" Style="{StaticResource Muted}"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock Text="Unexplained usage" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="Unknown" Style="{StaticResource Metric}"/>
+                            <TextBlock x:Name="CoverageNote" Style="{StaticResource Muted}"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}" Margin="0"><StackPanel>
+                            <TextBlock Text="Observed growth" Style="{StaticResource Muted}"/>
+                            <TextBlock x:Name="LatestGrowth" Style="{StaticResource Metric}"/>
+                            <TextBlock x:Name="LastScan" Style="{StaticResource Muted}"/>
+                        </StackPanel></Border>
+                    </UniformGrid>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Card}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top">
+                                    <TextBlock Text="Largest items in this scope" Style="{StaticResource Heading}"/>
+                                    <TextBlock Text="Select an item to inspect it. Only indexed allocation is represented." Style="{StaticResource Muted}" Margin="0,0,0,8"/>
+                                </StackPanel>
+                                <Canvas x:Name="Treemap" SizeChanged="DrawTreemap" ClipToBounds="True"/>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <TextBlock Text="Storage by category" Style="{StaticResource Heading}"/>
+                                <DataGrid x:Name="Categories" Grid.Row="1">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="*"/>
+                                        <DataGridTextColumn Header="Allocated" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="105"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <TextBlock Grid.Row="2" Text="Largest applications" Style="{StaticResource Heading}" Margin="0,12,0,8"/>
+                                <DataGrid x:Name="TopApps" Grid.Row="3" MouseDoubleClick="InspectTopApp">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Application" Binding="{Binding Name}" Width="*"/>
+                                        <DataGridTextColumn Header="Allocated" Binding="{Binding AllocatedBytes, Converter={StaticResource Bytes}}" Width="105"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <TextBlock Grid.Row="2" x:Name="OverviewNote" Style="{StaticResource Muted}" Margin="1,10,0,1"/>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="FilesTab" Header="_Files and folders">
+                <Grid Margin="0,14,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                            <Button Content="_Up" x:Name="UpFolder" Click="GoUp"/>
+                            <Button Content="Scope _root" Click="GoRoot"/>
+                            <Button Content="_Reveal" Click="RevealSelected"/>
+                        </StackPanel>
+                        <TextBlock x:Name="Breadcrumb" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <WrapPanel Grid.Row="1" Margin="0,0,0,6">
+                        <ComboBox x:Name="FileMode" Width="143" AutomationProperties.Name="File view" SelectionChanged="FileModeChanged" Margin="0,0,8,5">
+                            <ComboBoxItem Content="Browse folders"/><ComboBoxItem Content="Search all files"/>
+                            <ComboBoxItem Content="Hidden"/><ComboBoxItem Content="System"/>
+                            <ComboBoxItem Content="Developer data"/><ComboBoxItem Content="Caches"/>
+                        </ComboBox>
+                        <TextBox x:Name="FileText" Width="190" AutomationProperties.Name="Name or path contains" ToolTip="Name or path contains" Margin="0,0,8,5"/>
+                        <Button Content="_Apply filters" Click="SearchFiles" Margin="0,0,8,5"/>
+                        <Button Content="Clear" Click="ClearFilters" Margin="0,0,8,5"/>
+                    </WrapPanel>
+                    <WrapPanel Grid.Row="2" Margin="0,0,0,7">
+                        <TextBlock Text="Extension" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="Extension" Width="67" AutomationProperties.Name="File extension" Margin="0,0,12,0"/>
+                        <TextBlock Text="Minimum MiB" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="Minimum" Width="55" AutomationProperties.Name="Minimum allocated size in MiB" Margin="0,0,12,0"/>
+                        <TextBlock Text="Modified before" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <DatePicker x:Name="Modified" Width="122" AutomationProperties.Name="Modified before" Margin="0,0,12,0"/>
+                        <TextBlock Text="Owner" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="OwnerFilter" Width="92" AutomationProperties.Name="Application owner" Margin="0,0,12,0"/>
+                        <TextBlock Text="Within" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="Location" Width="135" AutomationProperties.Name="Folder path prefix"/>
+                    </WrapPanel>
+                    <DataGrid Grid.Row="3" x:Name="FileGrid" MouseDoubleClick="OpenFileRow" KeyDown="OpenFileKey">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.3*"/>
+                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="76"/>
+                            <DataGridTextColumn Header="Allocated" Binding="{Binding AllocatedBytes, Converter={StaticResource Bytes}}" Width="99"/>
+                            <DataGridTextColumn Header="Logical" Binding="{Binding LogicalBytes, Converter={StaticResource Bytes}}" Width="99"/>
+                            <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="145"/>
+                            <DataGridTextColumn Header="Modified" Binding="{Binding Modified, StringFormat=d}" Width="97"/>
+                            <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button x:Name="PreviousPage" Content="Previous" Click="PageBack"/>
+                        <Button x:Name="NextPage" Content="Next" Click="PageForward"/>
+                        <TextBlock x:Name="PageNote" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="AppsTab" Header="_Applications">
+                <Grid Margin="0,14,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="1.8*"/></Grid.ColumnDefinitions>
+                    <DockPanel Margin="0,0,13,0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button Content="Find app" DockPanel.Dock="Right" Click="FindApplication"/>
+                            <TextBox x:Name="AppSearch" AutomationProperties.Name="Search measured applications" KeyDown="AppSearchKey"/>
+                        </DockPanel>
+                        <DataGrid x:Name="Applications" SelectionChanged="ApplicationChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Application" Binding="{Binding Name}" Width="*"/>
+                                <DataGridTextColumn Header="Allocated" Binding="{Binding AllocatedBytes, Converter={StaticResource Bytes}}" Width="100"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                    <Grid Grid.Column="1">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock x:Name="AppTitle" Text="Application storage" Style="{StaticResource Heading}"/>
+                            <TextBlock x:Name="AppSource" Style="{StaticResource Muted}"/>
+                        </StackPanel>
+                        <DataGrid x:Name="Components" Grid.Row="1">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Component" Binding="{Binding Component}" Width="*"/>
+                                <DataGridTextColumn Header="Confidence" Binding="{Binding Confidence}" Width="115"/>
+                                <DataGridTextColumn Header="Allocated" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="105"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock Grid.Row="2" Text="Largest measured contributions" Style="{StaticResource Heading}" Margin="0,12,0,7"/>
+                        <DataGrid x:Name="AppFiles" Grid.Row="3" MouseDoubleClick="RevealAppFile">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="1.5*"/>
+                                <DataGridTextColumn Header="Allocated" Binding="{Binding AllocatedBytes, Converter={StaticResource Bytes}}" Width="97"/>
+                                <DataGridTextColumn Header="Logical" Binding="{Binding LogicalBytes, Converter={StaticResource Bytes}}" Width="86"/>
+                                <DataGridTextColumn Header="Evidence" Binding="{Binding Evidence}" Width="1.7*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="TimelineTab" Header="_Timeline">
+                <Grid Margin="0,14,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="1.3*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <TextBlock Text="Completed scans for this scope" Style="{StaticResource Heading}"/>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <DataGrid x:Name="History" SelectionChanged="HistoryChanged" Margin="0,0,10,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Finished" Binding="{Binding LocalFinishedAt, StringFormat=g}" Width="*"/>
+                                <DataGridTextColumn Header="Indexed" Binding="{Binding IndexedBytes, Converter={StaticResource Bytes}}" Width="105"/>
+                                <DataGridTextColumn Header="Volume free" Binding="{Binding FreeBytes, Converter={StaticResource Bytes}}" Width="105"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="Indexed allocation for comparable scans" Style="{StaticResource Muted}" Margin="0,0,0,5"/>
+                                <Canvas x:Name="HistoryPlot" SizeChanged="DrawHistory" ClipToBounds="True"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                    <TextBlock Grid.Row="2" x:Name="ComparisonNote" Style="{StaticResource Muted}" Margin="0,10,0,8"/>
+                    <Grid Grid.Row="3">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.65*"/></Grid.ColumnDefinitions>
+                        <DataGrid x:Name="Growth" Margin="0,0,10,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Group" Binding="{Binding Dimension}" Width="72"/>
+                                <DataGridTextColumn Header="Owner or folder" Binding="{Binding Label}" Width="*"/>
+                                <DataGridTextColumn Header="Net change" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="103"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <DataGrid x:Name="Changes" Grid.Column="1">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Change" Binding="{Binding Kind}" Width="85"/>
+                                <DataGridTextColumn Header="Previous path" Binding="{Binding BeforePath}" Width="*"/>
+                                <DataGridTextColumn Header="Current path" Binding="{Binding AfterPath}" Width="*"/>
+                                <DataGridTextColumn Header="Allocation Δ" Binding="{Binding AllocatedChange, Converter={StaticResource Bytes}}" Width="105"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                    <TextBlock Grid.Row="4" Text="Recovery history for this scope" Style="{StaticResource Heading}" Margin="0,10,0,6"/>
+                    <DataGrid Grid.Row="5" x:Name="RecoveryHistory">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Started" Binding="{Binding LocalStartedAt, StringFormat=g}" Width="126"/>
+                            <DataGridTextColumn Header="Target" Binding="{Binding Provider}" Width="150"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding State}" Width="98"/>
+                            <DataGridTextColumn Header="Estimated" Binding="{Binding EstimatedBytes, Converter={StaticResource Bytes}}" Width="91"/>
+                            <DataGridTextColumn Header="Cache reduction" Binding="{Binding TargetChange, Converter={StaticResource Bytes}}" Width="110"/>
+                            <DataGridTextColumn Header="Drive" Binding="{Binding WindowsDrive}" Width="56"/>
+                            <DataGridTextColumn Header="Windows free Δ" Binding="{Binding WindowsFreeChange, Converter={StaticResource Bytes}}" Width="108"/>
+                            <DataGridTextColumn Header="Notes" Binding="{Binding Detail}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="RecoveryTab" Header="_Recovery">
+                <Grid Margin="0,14,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Review recoverable space" Style="{StaticResource Heading}"/>
+                        <WrapPanel Margin="0,6,0,10">
+                            <ComboBox x:Name="RecoveryToolChoice" Width="220" Margin="0,0,8,0"
+                                      AutomationProperties.Name="Recovery tool" SelectionChanged="RecoveryToolChanged"/>
+                            <Button x:Name="PreviewRecoveryButton" Content="_Preview" Click="PreviewRecovery" IsEnabled="False"/>
+                            <Button x:Name="ApplyRecoveryButton" Content="_Recover reviewed items…" Click="ApplyRecovery" IsEnabled="False"/>
+                            <Button x:Name="CancelRecoveryButton" Content="_Cancel" Click="CancelRecovery" IsEnabled="False"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" x:Name="RecoverySummary" TextWrapping="Wrap" Style="{StaticResource Muted}"
+                               AutomationProperties.LiveSetting="Polite" Margin="0,0,0,10"/>
+                    <DataGrid Grid.Row="2" x:Name="RecoveryItems">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Reviewed cache item" Binding="{Binding Label}" Width="*"/>
+                            <DataGridTextColumn Header="Estimated reduction" Binding="{Binding Bytes, Converter={StaticResource Bytes}}" Width="155"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Grid.Row="3" x:Name="RecoveryOutcome" TextWrapping="Wrap" Margin="0,8,0,0"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </Grid>
+            </TabItem>
+            <TabItem Header="_Coverage">
+                <DockPanel Margin="0,14,0,0">
+                    <TextBlock DockPanel.Dock="Top" x:Name="CoverageSummary" Style="{StaticResource Muted}" Margin="0,0,0,10"/>
+                    <DataGrid x:Name="Issues">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Skipped or unreadable path" Binding="{Binding Path}" Width="2*"/>
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="_Settings">
+                <StackPanel Margin="0,14,0,0" MaxWidth="690" HorizontalAlignment="Left">
+                    <TextBlock Text="Snapshot retention" Style="{StaticResource Heading}"/>
+                    <TextBlock Text="Keep this many completed snapshots per drive or folder. Older summaries are removed from the local index after the next scan of that scope."
+                               Style="{StaticResource Muted}" Margin="0,0,0,8"/>
+                    <ComboBox x:Name="Retention" Width="164" HorizontalAlignment="Left"
+                              AutomationProperties.Name="Completed snapshots to retain" SelectionChanged="RetentionChanged"/>
+                    <TextBlock Text="Local index folder" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
+                    <TextBox x:Name="IndexFolder" IsReadOnly="True" Padding="8,5" AutomationProperties.Name="Local index folder"/>
+                    <TextBlock Text="Project folders" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
+                    <TextBlock Text="Track projects by folder in future scan comparisons." Style="{StaticResource Muted}" Margin="0,0,0,6"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button Content="_Add project folder" Click="AddProject"/>
+                        <Button Content="_Remove selected project" Click="RemoveProject"/>
+                    </StackPanel>
+                    <ListBox x:Name="ProjectFolders" MaxHeight="150" AutomationProperties.Name="Tracked project folders"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+        <DockPanel Grid.Row="3" Margin="1,10,0,0">
+            <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="128" Height="5" IsIndeterminate="True" Visibility="Collapsed"/>
+            <TextBlock x:Name="Status" Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" Text="Choose a drive or folder to start."/>
+        </DockPanel>
+    </Grid>
+</Window>

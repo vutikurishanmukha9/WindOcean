@@ -1,4 +1,10 @@
-@import "tailwindcss";
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, h3, h4, p, figure { margin: 0; }
+button, input, select { color: inherit; }
+button { background: transparent; }
+img, svg { vertical-align: middle; }
+img { max-width: 100%; height: auto; }
+table { border-collapse: collapse; }
 
 :root {
   --font-ui: "Geist Variable", "Segoe UI", system-ui, sans-serif;
@@ -51,8 +57,6 @@
   font-synthesis: none;
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; }
 button, select, input { font: inherit; }
 button, a, select { -webkit-tap-highlight-color: var(--accent-soft); }
 button:not(:disabled), select:not(:disabled) { cursor: pointer; }

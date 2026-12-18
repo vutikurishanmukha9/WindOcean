@@ -4,11 +4,11 @@ using SQLitePCL;
 
 namespace Windocean;
 
-public sealed class ScanStore
+public sealed partial class ScanStore
 {
     private readonly string connectionString;
     private const string EntryColumns =
-        "id, parentId, name, path, kind, logicalBytes, allocatedBytes, hidden, category, applicationId, component, confidence";
+        "id, parentId, name, path, kind, logicalBytes, allocatedBytes, hidden, category, applicationId, component, confidence, attributes, modifiedTicks, identity, evidence";
     private const string StatusColumns =
         "id, root, status, startedAt, finishedAt, files, directories, allocatedBytes, issues, reparsePoints, message";
     private const string AppSummary = """
@@ -21,7 +21,7 @@ public sealed class ScanStore
         WHERE a.scanId = @scanId
         """;
     private const string FootprintInsert = """
-        INSERT INTO applicationFootprints
+        INSERT INTO applicationFootprints (scanId, applicationId, component, confidence, bytes, files)
         SELECT scanId, applicationId, component, confidence, SUM(allocatedBytes), COUNT(*)
         FROM entries WHERE kind = 'file' AND applicationId IS NOT NULL
         """;
@@ -29,9 +29,10 @@ public sealed class ScanStore
     private const string ApplicationList = AppSummary + """
 
         AND (@query = '' OR instr(lower(a.name || ' ' || a.publisher), lower(@query)) > 0)
-        GROUP BY a.id ORDER BY allocatedBytes DESC, a.name, a.id LIMIT @limit OFFSET @offset
+        GROUP BY a.id HAVING @measuredOnly = 0 OR COALESCE(SUM(f.files), 0) > 0
+        ORDER BY allocatedBytes DESC, a.name, a.id LIMIT @limit OFFSET @offset
         """;
-    private const string LatestScan = $"SELECT {StatusColumns} FROM scans WHERE root = @root AND status = 'completed' ORDER BY finishedAt DESC LIMIT 1";
+    private const string LatestScan = $"SELECT {StatusColumns} FROM scans WHERE root = @root AND status = 'completed' ORDER BY finishedAt DESC, rowid DESC LIMIT 1";
     private const string ScanCategories = "SELECT category, bytes FROM categories WHERE scanId = @scanId ORDER BY bytes DESC";
     private const string ScanIssues = "SELECT path, reason FROM scanIssues WHERE scanId = @scanId LIMIT 200";
 
@@ -40,6 +41,7 @@ public sealed class ScanStore
         connectionString = new SqliteConnectionStringBuilder { DataSource = filename, DefaultTimeout = 15 }.ToString();
         using var db = Open();
         db.Execute("""
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS scans (
               id TEXT PRIMARY KEY, root TEXT NOT NULL COLLATE NOCASE, status TEXT NOT NULL,
@@ -66,13 +68,18 @@ public sealed class ScanStore
             CREATE TABLE IF NOT EXISTS categories (
               scanId TEXT NOT NULL, category TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(scanId, category)
             );
+            CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
             """);
+        InitializeSchema(db);
+        ReclaimSpace(db, migrate: true);
+    }
+
+    private static void InitializeSchema(SqliteConnection db)
+    {
         using var transaction = db.BeginTransaction();
         db.Execute("""
             UPDATE scans SET status = 'interrupted', finishedAt = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-              message = 'The scanning service stopped.' WHERE status IN ('queued','running');
-            DELETE FROM entries WHERE scanId IN (SELECT id FROM scans WHERE status IN ('interrupted','cancelled','failed'));
-            DELETE FROM applications WHERE scanId IN (SELECT id FROM scans WHERE status IN ('interrupted','cancelled','failed'));
+              message = 'The scan stopped before it finished.' WHERE status IN ('queued','running');
             """, transaction: transaction);
         var version = db.ExecuteScalar<int>("PRAGMA user_version;", transaction: transaction);
         if (version < 1)
@@ -102,7 +109,65 @@ public sealed class ScanStore
                 PRAGMA user_version = 2;
                 """, transaction: transaction);
         }
+        if (version < 3) AddSnapshotSchema(db, transaction);
+        if (version < 4)
+        {
+            DeleteDetails(db, transaction, "scanId NOT IN (SELECT id FROM scans)");
+            DeleteDetails(db, transaction, """
+                scanId IN (SELECT id FROM scans AS old WHERE status = 'completed' AND EXISTS (
+                  SELECT 1 FROM scans AS newer WHERE newer.root = old.root AND newer.status = 'completed'
+                    AND (newer.finishedAt > old.finishedAt OR (newer.finishedAt = old.finishedAt AND newer.rowid > old.rowid))
+                ))
+                """);
+            db.Execute("""
+                CREATE INDEX IF NOT EXISTS entry_treemap ON entries(scanId, parentId, allocatedBytes DESC, id) WHERE allocatedBytes > 0;
+                PRAGMA user_version = 4;
+                """, transaction: transaction);
+        }
+        if (version < 5) AddInvestigationSchema(db, transaction);
+        db.Execute("""
+            UPDATE recoveryHistory SET state = 'Interrupted', finishedAt = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+              detail = 'WindOcean closed before it could verify the result. Create a new preview to check the current state.'
+            WHERE state = 'Running';
+            """, transaction: transaction);
+        DeleteDetails(db, transaction, IncompleteScans);
         transaction.Commit();
+    }
+
+    private const string IncompleteScans = "scanId IN (SELECT id FROM scans WHERE status IN ('interrupted','cancelled','failed'))";
+    private static readonly string[] DetailTables = ["entries", "applications", "applicationFootprints", "categories", "scanIssues"];
+
+    private static void DeleteDetails(SqliteConnection db, SqliteTransaction transaction, string condition, object? parameters = null)
+    {
+        foreach (var table in DetailTables)
+            db.Execute($"DELETE FROM {table} WHERE {condition}", parameters, transaction);
+    }
+
+    private static void ReclaimSpace(SqliteConnection db, bool migrate, CancellationToken cancellation = default)
+    {
+        if (cancellation.IsCancellationRequested) return;
+        try
+        {
+            if (migrate && db.ExecuteScalar<int>("PRAGMA auto_vacuum;") != 2)
+            {
+                db.Execute("PRAGMA auto_vacuum = INCREMENTAL;");
+                if (db.ExecuteScalar<int>("PRAGMA auto_vacuum;") == 0) db.Execute("VACUUM;");
+            }
+            // Drain the pragma's result rows so SQLite processes the entire freelist.
+            using (var command = db.CreateCommand())
+            {
+                command.CommandText = "PRAGMA incremental_vacuum;";
+                command.CommandTimeout = 1;
+                using var reader = command.ExecuteReader();
+                while (!cancellation.IsCancellationRequested && reader.Read()) { }
+            }
+            if (!cancellation.IsCancellationRequested)
+                db.Execute("PRAGMA wal_checkpoint(TRUNCATE);", commandTimeout: 1);
+        }
+        catch (SqliteException ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Index space reclamation was deferred: {0}", ex.Message);
+        }
     }
 
     private SqliteConnection Open()
@@ -112,20 +177,41 @@ public sealed class ScanStore
         return db;
     }
 
-    public void Create(ScanStatus scan, DriveSummary drive)
+    public void Create(ScanStatus scan, DriveSummary drive) =>
+        CreateScoped(scan, new ScanScope(drive, scan.Root, null));
+
+    public void CreateScoped(ScanStatus scan, ScanScope scope)
     {
         using var db = Open();
         db.Execute("""
-            INSERT INTO scans (id, root, status, startedAt, totalBytes, freeBytes)
-            VALUES (@Id, @Root, @Status, @StartedAt, @TotalBytes, @FreeBytes)
-            """, new { scan.Id, scan.Root, scan.Status, scan.StartedAt, drive.TotalBytes, drive.FreeBytes });
+            INSERT INTO scans (id, root, status, startedAt, totalBytes, freeBytes, wholeVolume, volumeKey, filesystem)
+            VALUES (@Id, @Root, @Status, @StartedAt, @TotalBytes, @FreeBytes, @IsVolume, @VolumeKey, @Format)
+            """, new
+        {
+            scan.Id,
+            scan.Root,
+            scan.Status,
+            scan.StartedAt,
+            scope.Drive.TotalBytes,
+            scope.Drive.FreeBytes,
+            scope.IsVolume,
+            scope.VolumeKey,
+            scope.Drive.Format
+        });
+    }
+
+    public void SetScanEvidence(string scanId, string ruleVersion, string skipSignature)
+    {
+        using var db = Open();
+        db.Execute("UPDATE scans SET ruleVersion = @ruleVersion, skipSignature = @skipSignature WHERE id = @scanId",
+            new { scanId, ruleVersion, skipSignature });
     }
 
     public void SaveApplications(string scanId, IEnumerable<ApplicationInfo> applications)
     {
         using var db = Open();
         using var transaction = db.BeginTransaction();
-        db.Execute("INSERT INTO applications VALUES (@scanId, @Id, @Name, @Publisher, @Source)",
+        db.Execute("INSERT INTO applications (scanId, id, name, publisher, source) VALUES (@scanId, @Id, @Name, @Publisher, @Source)",
             applications.Select(a => new { scanId, a.Id, a.Name, a.Publisher, a.Source }), transaction);
         transaction.Commit();
     }
@@ -159,8 +245,10 @@ public sealed class ScanStore
                 db.Execute("PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16384;");
                 handle = db.Handle!;
                 var result = raw.sqlite3_prepare_v2(handle, """
-                    INSERT INTO entries VALUES ($scanId, $id, $parent, $name, $path, $kind, $logical, $allocated,
-                      $hidden, $category, $application, $component, $confidence)
+                    INSERT INTO entries (scanId, id, parentId, name, path, kind, logicalBytes, allocatedBytes,
+                      hidden, category, applicationId, component, confidence, attributes, modifiedTicks, identity, evidence)
+                    VALUES ($scanId, $id, $parent, $name, $path, $kind, $logical, $allocated,
+                      $hidden, $category, $application, $component, $confidence, $attributes, $modified, $identity, $evidence)
                     """, out var statement);
                 try
                 {
@@ -200,6 +288,10 @@ public sealed class ScanStore
                 BindText(11, entry.ApplicationId);
                 BindText(12, entry.Component);
                 BindText(13, entry.Confidence);
+                BindInt(14, entry.Attributes);
+                BindInt(15, entry.ModifiedTicks);
+                BindText(16, entry.Identity);
+                BindText(17, entry.Evidence);
                 try
                 {
                     Check(raw.sqlite3_step(insert));
@@ -210,7 +302,7 @@ public sealed class ScanStore
                 }
             }
             if (issues.Count > 0)
-                db.Execute("INSERT INTO scanIssues VALUES (@scanId, @Path, @Reason)",
+                db.Execute("INSERT INTO scanIssues (scanId, path, reason) VALUES (@scanId, @Path, @Reason)",
                     issues.Select(i => new { scanId, i.Path, i.Reason }), transaction);
             cancellation.ThrowIfCancellationRequested();
             transaction.Commit();
@@ -234,43 +326,69 @@ public sealed class ScanStore
         }
     }
 
-    public void Finish(ScanStatus scan, DriveSummary drive)
+    public void Finish(ScanStatus scan, DriveSummary drive, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         using var db = Open();
         db.Execute("PRAGMA synchronous = FULL;");
-        using var transaction = db.BeginTransaction();
+        raw.sqlite3_progress_handler(db.Handle!, 2000, _ => cancellation.IsCancellationRequested ? 1 : 0, null);
+        try
+        {
+            using var transaction = db.BeginTransaction();
+            UpdateStatus(db, scan, drive, transaction);
+            if (scan.Status == "completed")
+            {
+                SaveComparison(db, transaction, scan);
+                db.Execute(FootprintInsert + " AND scanId = @Id" + FootprintGroups, scan, transaction);
+                db.Execute("""
+                    INSERT INTO categories (scanId, category, bytes) SELECT scanId, category, SUM(allocatedBytes) FROM entries
+                    WHERE scanId = @Id AND kind = 'file' GROUP BY category;
+                    """, scan, transaction);
+                DeleteDetails(db, transaction,
+                    "scanId IN (SELECT id FROM scans WHERE root = @Root AND status = 'completed' AND id <> @Id)", scan);
+            }
+            DeleteDetails(db, transaction, IncompleteScans);
+            TrimHistory(db, transaction, scan.Root);
+            cancellation.ThrowIfCancellationRequested();
+            transaction.Commit();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == raw.SQLITE_INTERRUPT && cancellation.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Index finalization was cancelled.", ex, cancellation);
+        }
+        finally
+        {
+            raw.sqlite3_progress_handler(db.Handle!, 0, null, null);
+        }
+        ReclaimSpace(db, migrate: false, cancellation);
+    }
+
+    internal void MarkCancelled(ScanStatus scan, DriveSummary drive)
+    {
+        using var db = Open();
+        UpdateStatus(db, scan, drive);
+    }
+
+    private static void UpdateStatus(SqliteConnection db, ScanStatus scan, DriveSummary drive, SqliteTransaction? transaction = null)
+    {
         db.Execute("""
             UPDATE scans SET status = @Status, finishedAt = @FinishedAt, files = @Files, directories = @Directories,
               allocatedBytes = @AllocatedBytes, issues = @Issues, reparsePoints = @ReparsePoints, message = @Message,
               totalBytes = @TotalBytes, freeBytes = @FreeBytes WHERE id = @Id
             """, new
         {
-            scan.Id, scan.Status, scan.FinishedAt, scan.Files, scan.Directories, scan.AllocatedBytes, scan.Issues,
-            scan.ReparsePoints, scan.Message, drive.TotalBytes, drive.FreeBytes
+            scan.Id,
+            scan.Status,
+            scan.FinishedAt,
+            scan.Files,
+            scan.Directories,
+            scan.AllocatedBytes,
+            scan.Issues,
+            scan.ReparsePoints,
+            scan.Message,
+            drive.TotalBytes,
+            drive.FreeBytes
         }, transaction);
-        if (scan.Status == "completed")
-        {
-            db.Execute(FootprintInsert + " AND scanId = @Id" + FootprintGroups, scan, transaction);
-            db.Execute("""
-                INSERT INTO categories SELECT scanId, category, SUM(allocatedBytes) FROM entries
-                WHERE scanId = @Id AND kind = 'file' GROUP BY category;
-                DELETE FROM entries WHERE scanId IN (
-                  SELECT id FROM scans WHERE root = @Root AND status = 'completed' AND id <> @Id
-                );
-                DELETE FROM applications WHERE scanId IN (
-                  SELECT id FROM scans WHERE root = @Root AND status = 'completed' AND id <> @Id
-                );
-                DELETE FROM applicationFootprints WHERE scanId IN (
-                  SELECT id FROM scans WHERE root = @Root AND status = 'completed' AND id <> @Id
-                );
-                """, scan, transaction);
-        }
-        else
-        {
-            db.Execute("DELETE FROM entries WHERE scanId = @Id; DELETE FROM applications WHERE scanId = @Id;",
-                scan, transaction);
-        }
-        transaction.Commit();
     }
 
     public ScanStatus? Status(string id)
@@ -291,10 +409,11 @@ public sealed class ScanStore
         return db.Query<CategoryTotal>(ScanCategories, new { scanId }).AsList();
     }
 
-    public IReadOnlyList<ApplicationTotal> Applications(string scanId, int limit, int offset = 0, string query = "")
+    public IReadOnlyList<ApplicationTotal> Applications(string scanId, int limit, int offset = 0, string query = "",
+        bool measuredOnly = false)
     {
         using var db = Open();
-        return db.Query<ApplicationTotal>(ApplicationList, new { scanId, limit, offset, query }).AsList();
+        return db.Query<ApplicationTotal>(ApplicationList, new { scanId, limit, offset, query, measuredOnly }).AsList();
     }
 
     public Overview GetOverview(string root, ScanStatus? active)
@@ -306,7 +425,7 @@ public sealed class ScanStore
         var scanId = scan.Id;
         var categories = db.Query<CategoryTotal>(ScanCategories, new { scanId }, transaction).AsList();
         var applications = db.Query<ApplicationTotal>(ApplicationList,
-            new { scanId, limit = 5, offset = 0, query = "" }, transaction).AsList();
+            new { scanId, limit = 5, offset = 0, query = "", measuredOnly = true }, transaction).AsList();
         var issues = db.Query<ScanIssue>(ScanIssues, new { scanId }, transaction).AsList();
         return new(scan, active, categories, applications, issues);
     }
@@ -326,7 +445,11 @@ public sealed class ScanStore
             SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND applicationId = @id AND kind = 'file'
             ORDER BY allocatedBytes DESC, id LIMIT 30
             """, new { scanId, id }, transaction).AsList();
-        return new(application, components, entries);
+        var logical = db.ExecuteScalar<long>("""
+            SELECT COALESCE(SUM(logicalBytes), 0) FROM entries
+            WHERE scanId = @scanId AND applicationId = @id AND kind = 'file'
+            """, new { scanId, id }, transaction);
+        return new(application, components, entries, logical);
     }
 
     public DirectoryContents? Directory(string scanId, long id, int limit, int offset)
@@ -356,19 +479,45 @@ public sealed class ScanStore
     }
 
     public IReadOnlyList<StorageEntry> Files(string scanId, string mode, int limit, int offset)
+        => Search(scanId, new FileQuery(Mode: mode), limit, offset);
+
+    public IReadOnlyList<StorageEntry> Search(string scanId, FileQuery query, int limit, int offset)
     {
         using var db = Open();
-        var filter = mode switch
+        var filter = query.Mode switch
         {
             "hidden" => "hidden = 1",
+            "system" => "(attributes & 4) != 0",
             "developer" => "kind = 'file' AND category = 'Developer storage'",
             "cache" => "kind = 'file' AND category = 'Caches & temporary'",
             _ => "kind = 'file'"
         };
         return db.Query<StorageEntry>($"""
             SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND {filter}
+              AND (@text = '' OR instr(lower(path), lower(@text)) > 0)
+              AND (@extension = '' OR (kind = 'file' AND lower(substr(name, -length(@extension))) = lower(@extension)))
+              AND allocatedBytes >= @minimumBytes
+              AND (@modifiedBeforeTicks IS NULL OR (modifiedTicks > 0 AND modifiedTicks < @modifiedBeforeTicks))
+              AND (@owner = '' OR applicationId IN (
+                SELECT id FROM applications WHERE scanId = @scanId AND instr(lower(name), lower(@owner)) > 0
+              ))
+              AND (@location = '' OR path = @location COLLATE NOCASE OR
+                lower(substr(path, 1, length(@prefix))) = lower(@prefix))
             ORDER BY allocatedBytes DESC, id LIMIT @limit OFFSET @offset
-            """, new { scanId, limit, offset }).AsList();
+            """, new
+        {
+            scanId,
+            limit,
+            offset,
+            text = query.Text.Trim(),
+            extension = query.Extension.Trim().TrimStart('.') is { Length: > 0 } suffix ? "." + suffix : "",
+            minimumBytes = query.MinimumBytes,
+            modifiedBeforeTicks = query.ModifiedBeforeTicks,
+            owner = query.Owner.Trim(),
+            location = query.Location.Trim(),
+            prefix = Path.EndsInDirectorySeparator(query.Location.Trim()) ?
+                query.Location.Trim() : query.Location.Trim() + Path.DirectorySeparatorChar
+        }).AsList();
     }
 
     public IReadOnlyList<HistoryPoint> History(string root)

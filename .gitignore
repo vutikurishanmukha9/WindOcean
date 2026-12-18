@@ -10,6 +10,8 @@ dist/
 bin/
 obj/
 /backend/Windocean/wwwroot/
+macos/.build/
+macos/.swiftpm/
 
 # Local environment and signing files
 .env

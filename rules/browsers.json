@@ -7,8 +7,8 @@
       { "path": "%ProgramFiles(x86)%\\Google\\Chrome\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\Google\\Chrome\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data", "component": "Profiles" },
-      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache", "component": "Cache" },
-      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Code Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache", "component": "Cache" }
     ]
   },
   {
@@ -17,7 +17,41 @@
     "paths": [
       { "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", "component": "Profiles" },
-      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "component": "Cache" }
+    ]
+  },
+  {
+    "id": "firefox", "name": "Mozilla Firefox", "publisher": "Mozilla",
+    "registryNames": ["Mozilla Firefox"],
+    "paths": [
+      { "path": "%ProgramFiles%\\Mozilla Firefox", "component": "Installation" },
+      { "path": "%ProgramFiles(x86)%\\Mozilla Firefox", "component": "Installation" },
+      { "path": "%APPDATA%\\Mozilla\\Firefox\\Profiles", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2", "component": "Cache" }
+    ]
+  },
+  {
+    "id": "brave", "name": "Brave", "publisher": "Brave Software",
+    "registryNames": ["Brave", "Brave Browser"],
+    "paths": [
+      { "path": "%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application", "component": "Installation" },
+      { "path": "%ProgramFiles(x86)%\\BraveSoftware\\Brave-Browser\\Application", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache", "component": "Cache" }
+    ]
+  },
+  {
+    "id": "opera", "name": "Opera", "publisher": "Opera Software",
+    "registryNames": ["Opera", "Opera Stable"],
+    "paths": [
+      { "path": "%LOCALAPPDATA%\\Programs\\Opera", "component": "Installation" },
+      { "path": "%APPDATA%\\Opera Software\\Opera Stable", "component": "Profiles" },
+      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache", "component": "Cache" }
     ]
   }
 ]

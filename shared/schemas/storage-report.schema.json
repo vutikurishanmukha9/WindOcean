@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Windocean Storage Report",
+  "type": "object",
+  "required": [
+    "version", "platform", "scanId", "finishedAt", "files", "directories", "allocatedBytes",
+    "unreadablePaths", "skippedPaths", "wholeVolume"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "platform": { "enum": ["windows", "macos"] },
+    "scanId": { "type": "string", "minLength": 1 },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "root": { "type": ["string", "null"] },
+    "files": { "type": "integer", "minimum": 0 },
+    "directories": { "type": "integer", "minimum": 0 },
+    "allocatedBytes": { "type": "integer", "minimum": 0 },
+    "unreadablePaths": { "type": "integer", "minimum": 0 },
+    "skippedPaths": { "type": "integer", "minimum": 0 },
+    "wholeVolume": { "type": "boolean" },
+    "volumeTotalBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "volumeFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "unknownVolumeBytes": { "type": ["integer", "null"], "minimum": 0 },
+    "ruleVersion": { "type": ["string", "null"] }
+  }
+}

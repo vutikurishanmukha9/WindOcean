@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Channels;
 
 namespace Windocean;
@@ -9,6 +11,8 @@ namespace Windocean;
 public sealed class DriveScanner(ScanStore store, string rulesDirectory, string excludedDirectory)
 {
     private const int BatchSize = 4096;
+    private readonly string excludedPath = string.IsNullOrEmpty(excludedDirectory) ? "" :
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(excludedDirectory));
     private readonly record struct DirectoryItem(string Name, FileAttributes Attributes);
     private sealed record Batch(List<StorageEntry> Entries, List<ScanIssue> Issues);
 
@@ -26,13 +30,18 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
         var attribution = new Attribution(rulesDirectory);
         store.SaveApplications(scan.Id, attribution.Applications);
         var hardLinks = new HashSet<WindowsStorage.FileIdentity>();
+        var skippedSignature = new byte[32];
         var entries = new List<StorageEntry>(BatchSize);
         var errors = new List<ScanIssue>(8);
         var timer = Stopwatch.StartNew();
         long id = 1;
         long files = 0, directories = 0, allocated = 0, issues = 0, linksSkipped = 0;
         int iterations = 0;
-        var root = new StorageEntry(id, 0, scan.Root, scan.Root, "directory", 0, 0, false, "Other", null, null, null);
+        var rootOwner = attribution.ScopeOwner(scan.Root);
+        var rootAttributes = File.GetAttributes(WindowsStorage.ExtendedPath(scan.Root));
+        var root = new StorageEntry(id, 0, scan.Root, scan.Root, "directory", 0, 0,
+            (rootAttributes & FileAttributes.Hidden) != 0, attribution.DirectoryCategory(scan.Root, Path.GetFileName(scan.Root), rootOwner, "Other"),
+            rootOwner?.ApplicationId, rootOwner?.Component, rootOwner?.Confidence, (long)rootAttributes, Evidence: rootOwner?.Evidence);
         var stack = new Stack<(Folder Folder, IEnumerator<DirectoryItem> Enumerator)>();
         var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -40,7 +49,7 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
         var save = WriteBatchesAsync();
         try
         {
-            Open(new(root, null));
+            Open(new(root, rootOwner));
             while (stack.TryPeek(out var frame))
             {
                 lifetime.Token.ThrowIfCancellationRequested();
@@ -78,6 +87,7 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
             if (entries.Count != 0 || errors.Count != 0) await FlushAsync();
             batches.Writer.Complete();
             await save;
+            store.SetScanEvidence(scan.Id, attribution.RuleVersion, Convert.ToHexString(skippedSignature));
             var result = Snapshot();
             publish(result);
             return result;
@@ -98,27 +108,36 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
 
         void Open(Folder folder)
         {
-            var enumerator = new FileSystemEnumerable<DirectoryItem>(folder.Entry.Path,
+            var nativePath = WindowsStorage.ExtendedPath(folder.Entry.Path);
+            var attributes = File.GetAttributes(nativePath);
+            if ((attributes & WindowsStorage.SkippedAttributes) != 0)
+                throw new IOException("The folder became linked or offline.");
+            var enumerator = new FileSystemEnumerable<DirectoryItem>(nativePath,
                 static (ref FileSystemEntry entry) => new(entry.FileName.ToString(), entry.Attributes), options).GetEnumerator();
             stack.Push((folder, enumerator));
         }
 
         void Index(Folder folder, DirectoryItem item)
         {
-            if ((item.Attributes & WindowsStorage.SkippedAttributes) != 0)
+            var path = Path.Join(folder.Entry.Path, item.Name);
+            var isDirectory = (item.Attributes & FileAttributes.Directory) != 0;
+            if ((item.Attributes & (isDirectory ? WindowsStorage.SkippedAttributes : WindowsStorage.OfflineAttributes)) != 0)
             {
-                linksSkipped++;
+                Skip(path, "Linked or offline entry");
                 return;
             }
-            var path = Path.Join(folder.Entry.Path, item.Name);
             var hidden = folder.Entry.Hidden || (item.Attributes & FileAttributes.Hidden) != 0;
-            if ((item.Attributes & FileAttributes.Directory) != 0)
+            if (isDirectory)
             {
-                if (path.Equals(excludedDirectory, StringComparison.OrdinalIgnoreCase)) return;
+                if (path.Equals(excludedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    Skip(path, "Windocean index");
+                    return;
+                }
                 var owner = attribution.Owner(path, folder.Owner);
                 var entry = new StorageEntry(++id, folder.Entry.Id, item.Name, path, "directory", 0, 0,
                     hidden, attribution.DirectoryCategory(path, item.Name, owner, folder.Entry.Category),
-                    owner?.ApplicationId, owner?.Component, owner?.Confidence);
+                    owner?.ApplicationId, owner?.Component, owner?.Confidence, (long)item.Attributes, Evidence: owner?.Evidence);
                 try { Open(new(entry, owner)); }
                 catch (Exception ex) when (IsFileError(ex))
                 {
@@ -128,18 +147,24 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
                 }
                 return;
             }
-            if (!WindowsStorage.TryMeasure(path, item.Attributes, out var measured, out var reason))
+            if (!WindowsStorage.TryMeasure(path, item.Attributes, out var measured, out var reason, out var skipped))
             {
-                Report(path, reason);
+                if (skipped) Skip(path, reason);
+                else Report(path, reason);
                 return;
             }
-            var shared = measured.Identity.HasValue;
             var duplicateLink = measured.Identity is { } identity && !hardLinks.Add(identity);
             var counted = duplicateLink ? 0 : measured.Allocated;
-            var fileOwner = shared ? null : folder.Owner;
-            var category = shared ? "Shared files" : attribution.FileCategory(path, item.Name, folder.Entry.Category);
-            entries.Add(new(++id, folder.Entry.Id, item.Name, path, "file", measured.Logical, counted, hidden,
-                category, fileOwner?.ApplicationId, fileOwner?.Component, fileOwner?.Confidence));
+            var fileOwner = duplicateLink ? null : folder.Owner;
+            var category = duplicateLink ? "Shared files" : attribution.FileCategory(path, item.Name, folder.Entry.Category);
+            var evidence = fileOwner?.Evidence;
+            if (measured.Identity.HasValue)
+                evidence = evidence is null ? "Multiple hard links share this allocation." :
+                    $"{evidence}. Multiple hard links share this allocation.";
+            entries.Add(new(++id, folder.Entry.Id, item.Name, path, "file", measured.Logical, counted,
+                folder.Entry.Hidden || (measured.Attributes & FileAttributes.Hidden) != 0, category, fileOwner?.ApplicationId,
+                fileOwner?.Component, fileOwner?.Confidence, (long)measured.Attributes, measured.ModifiedTicks,
+                measured.StableIdentity, evidence));
             folder.Logical += measured.Logical;
             folder.Allocated += counted;
             files++;
@@ -170,12 +195,29 @@ public sealed class DriveScanner(ScanStore store, string rulesDirectory, string 
 
         void Report(string path, string reason)
         {
-            if (++issues <= 200) errors.Add(new(path, reason));
+            if (++issues <= 150) errors.Add(new(path, reason));
+            Remember(path, "Unreadable");
+        }
+
+        void Skip(string path, string reason)
+        {
+            if (++linksSkipped <= 50) errors.Add(new(path, reason));
+            Remember(path, reason);
+        }
+
+        void Remember(string path, string reason)
+        {
+            var key = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant() + "\0" + reason));
+            for (var index = 0; index < skippedSignature.Length; index++) skippedSignature[index] ^= key[index];
         }
 
         ScanStatus Snapshot() => scan with
         {
-            Files = files, Directories = directories, AllocatedBytes = allocated, Issues = issues, ReparsePoints = linksSkipped
+            Files = files,
+            Directories = directories,
+            AllocatedBytes = allocated,
+            Issues = issues,
+            ReparsePoints = linksSkipped
         };
     }
 
