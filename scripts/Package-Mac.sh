@@ -27,7 +27,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$products/WindoceanMac" "$app/Contents/MacOS/WindoceanMac"
 install -m 644 "$root/macos/Info.plist" "$app/Contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
-plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
 icon_work="$(mktemp -d)"

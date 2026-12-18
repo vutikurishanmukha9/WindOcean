@@ -606,7 +606,8 @@ public partial class Dashboard : Window
             if (!(entry.Kind == "directory" ? Directory.Exists(entry.Path) : File.Exists(entry.Path)))
                 throw new IOException("This path is no longer available.");
             var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                "explorer.exe")) { UseShellExecute = false };
+                "explorer.exe"))
+            { UseShellExecute = false };
             if (entry.Kind != "directory") start.ArgumentList.Add("/select,");
             start.ArgumentList.Add(entry.Path);
             Process.Start(start);
