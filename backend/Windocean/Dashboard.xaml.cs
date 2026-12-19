@@ -19,14 +19,18 @@ namespace Windocean;
 public partial class Dashboard : Window
 {
     private const int PageSize = 200;
+    private const int TreemapLimit = 24;
     private readonly StorageSession session;
     private readonly ScanStore store;
     private ScanScope? scope;
     private ScanStatus? displayedScan;
     private CancellationTokenSource? cancellation;
     private Task? activeScan;
-    private IReadOnlyList<StorageEntry> tiles = [];
-    private long treemapTotal;
+    private Task? activeFileDeletion;
+    private readonly Dictionary<string, HashSet<long>> deletedFiles = [];
+    private string? fileRowsScanId;
+    private TreemapContents? mapContents;
+    private int mapRevision;
     private IReadOnlyList<HistoryPoint> historyPoints = [];
     private HashSet<string> comparableHistory = [];
     private FileQuery fileQuery = new();
@@ -40,24 +44,27 @@ public partial class Dashboard : Window
     private bool ready;
     private bool refreshingDrives;
     private bool updatingDriveList;
+    private bool selectingScope;
     private bool refreshAfterScan;
     private bool closing;
     private readonly DispatcherTimer driveRefresh = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private HwndSource? windowSource;
     private bool retentionLoaded;
 
-    internal Dashboard(StorageSession session)
+    internal Dashboard(StorageSession session, Func<CancellationToken, Task<Version?>>? findLatestRelease = null)
     {
         this.session = session;
         store = session.Store;
         recovery = new(session);
+        this.findLatestRelease = findLatestRelease ?? ReleaseUpdates.GetLatestAsync;
+        ApplyControlTheme(-1);
         InitializeComponent();
         driveRefresh.Tick += async (_, _) =>
         {
             driveRefresh.Stop();
             await RefreshDrives();
         };
-        ApplyTheme(dark: false);
+        ApplyTheme();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -71,6 +78,7 @@ public partial class Dashboard : Window
     {
         driveRefresh.Stop();
         windowSource?.RemoveHook(OnWindowMessage);
+        updateCheck?.Cancel();
         base.OnClosed(e);
     }
 
@@ -83,24 +91,27 @@ public partial class Dashboard : Window
             driveRefresh.Stop();
             driveRefresh.Start();
         }
+        const int settingChange = 0x001A, themeChange = 0x031A;
+        if (message is settingChange or themeChange && !closing)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)ApplyTheme);
         return IntPtr.Zero;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         ready = true;
+        var loadUpdates = LoadUpdateSettingsAsync();
         IndexFolder.Text = session.DataDirectory;
         Retention.ItemsSource = new[] { 5, 15, 30 };
         try { Retention.SelectedItem = await Task.Run(store.SnapshotRetention); }
         catch (Exception ex) { Status.Text = ex.Message; }
         retentionLoaded = true;
         Theme.SelectedIndex = 0;
-        FileMode.SelectedIndex = 0;
         RecoveryToolChoice.ItemsSource = Enum.GetValues<RecoveryTool>().Select(tool => new ToolChoice(tool)).ToArray();
         RecoveryToolChoice.SelectedIndex = 0;
         try { ProjectFolders.ItemsSource = await Task.Run(store.ProjectFolders); }
         catch (Exception ex) { Status.Text = ex.Message; }
-        await RefreshDrives();
+        await Task.WhenAll(RefreshDrives(), loadUpdates);
     }
 
     private async void RetentionChanged(object sender, SelectionChangedEventArgs e)
@@ -118,7 +129,7 @@ public partial class Dashboard : Window
     private async Task RefreshDrives()
     {
         if (closing) return;
-        if (activeScan is not null || activeRecovery is not null || refreshingDrives)
+        if (activeScan is not null || activeRecovery is not null || activeFileDeletion is not null || refreshingDrives)
         {
             refreshAfterScan = true;
             return;
@@ -132,7 +143,7 @@ public partial class Dashboard : Window
             var (drives, folderReady) = await Task.Run(() => (WindowsStorage.Drives(other),
                 current is { IsVolume: false } && WindowsStorage.Describe(current.Drive.Root) is not null));
             if (closing) return;
-            if (activeScan is not null || activeRecovery is not null || scope != current ||
+            if (activeScan is not null || activeRecovery is not null || activeFileDeletion is not null || scope != current ||
                 selectionRevision != revision || other != (OtherDrives.IsChecked == true))
             {
                 refreshAfterScan = true;
@@ -168,7 +179,7 @@ public partial class Dashboard : Window
 
     private void SchedulePendingDriveRefresh()
     {
-        if (!refreshAfterScan || activeScan is not null || activeRecovery is not null || closing) return;
+        if (!refreshAfterScan || activeScan is not null || activeRecovery is not null || activeFileDeletion is not null || closing) return;
         refreshAfterScan = false;
         driveRefresh.Start();
     }
@@ -193,7 +204,9 @@ public partial class Dashboard : Window
     private async Task SelectScope(string root)
     {
         var revision = ++selectionRevision;
+        selectingScope = true;
         RunScan.IsEnabled = false;
+        UpdateDeleteControl();
         try
         {
             var selected = await Task.Run(() => WindowsStorage.GetScope(root, session.DataDirectory));
@@ -211,7 +224,11 @@ public partial class Dashboard : Window
         }
         finally
         {
-            if (revision == selectionRevision) RunScan.IsEnabled = scope is not null && activeScan is null && activeRecovery is null;
+            if (revision == selectionRevision)
+            {
+                selectingScope = false;
+                SetScanning(cancellation is not null);
+            }
         }
     }
 
@@ -221,7 +238,7 @@ public partial class Dashboard : Window
         var result = current is null
             ? (overview: new Overview(null, null, [], [], []), history: (IReadOnlyList<HistoryPoint>)[],
                 comparisons: (IReadOnlyList<string>)[], coverage: (ScopeCoverage?)null,
-                comparison: (SnapshotComparison?)null, map: (IReadOnlyList<StorageEntry>)[])
+                comparison: (SnapshotComparison?)null, map: (TreemapContents?)null, removed: (HashSet<long>)[])
             : await Task.Run(() =>
         {
             var overview = store.GetOverview(current.Root, null);
@@ -230,11 +247,16 @@ public partial class Dashboard : Window
             var id = overview.Scan?.Id;
             return (overview, history, comparisons, coverage: id is null ? null : store.Coverage(id),
                 comparison: id is null ? null : store.Comparison(id),
-                map: id is null ? [] : store.Treemap(id, 1, 24));
+                map: id is null ? null : store.Treemap(id, 1, TreemapLimit), removed: id is null ? [] : store.DeletedFileIds(id));
         });
         if (scope != current) return;
         displayedScan = result.overview.Scan;
         var scan = displayedScan;
+        if (scan is not null && result.removed.Count > 0)
+        {
+            if (deletedFiles.TryGetValue(scan.Id, out var deleted)) deleted.UnionWith(result.removed);
+            else deletedFiles.Add(scan.Id, result.removed);
+        }
         var capacity = result.coverage;
         var total = capacity?.TotalBytes ?? current?.Drive.TotalBytes ?? 0;
         var free = capacity?.FreeBytes ?? current?.Drive.FreeBytes ?? 0;
@@ -262,9 +284,9 @@ public partial class Dashboard : Window
         TopApps.ItemsSource = result.overview.Applications.Where(app => app.Files > 0);
         Issues.ItemsSource = result.overview.Issues;
         ExportReport.IsEnabled = scan is not null && cancellation is null;
-        tiles = result.map;
-        treemapTotal = scan?.AllocatedBytes ?? 0;
-        DrawTreemap();
+        ++mapRevision;
+        ShowTreemap(result.map);
+        UpdateSnapshotNotice();
         historyPoints = result.history;
         comparableHistory = result.comparisons.ToHashSet(StringComparer.Ordinal);
         History.ItemsSource = historyPoints.Reverse();
@@ -273,7 +295,7 @@ public partial class Dashboard : Window
         folder = null;
         page = 0;
         await Task.WhenAll(LoadFiles(), LoadApplications(),
-            LoadInvestigation(result.overview.Applications, result.map, current is null ? null : used,
+            LoadInvestigation(result.overview.Applications, result.map?.Entries ?? [], current is null ? null : used,
                 capacity?.WholeVolume == true && scan is not null && used >= scan.AllocatedBytes ? used - scan.AllocatedBytes : null),
             LoadRecoveryHistory());
         if (recoveryScope != scope?.Root)
@@ -287,7 +309,7 @@ public partial class Dashboard : Window
 
     private async void Scan(object sender, RoutedEventArgs e)
     {
-        if (scope is not { } selected || activeScan is not null || activeRecovery is not null) return;
+        if (scope is not { } selected || activeScan is not null || activeRecovery is not null || activeFileDeletion is not null || selectingScope) return;
         using var source = new CancellationTokenSource();
         cancellation = source;
         SetScanning(true);
@@ -318,7 +340,11 @@ public partial class Dashboard : Window
                 else Status.Text = $"Scanning · {scan.Files:N0} files · {ByteSizeConverter.Format(scan.AllocatedBytes)} indexed";
             });
             var result = await session.ScanAsync(verified, progress, source.Token);
-            if (result.Status == "completed") await LoadScope();
+            if (result.Status == "completed")
+            {
+                if (displayedScan is { } previous && previous.Root == verified.Root) deletedFiles.Remove(previous.Id);
+                await LoadScope();
+            }
             Status.Text = result.Status switch
             {
                 "completed" => $"Scan complete · {result.Files:N0} files · {result.Issues:N0} unreadable entries",
@@ -330,13 +356,14 @@ public partial class Dashboard : Window
 
     private void SetScanning(bool running)
     {
-        var busy = running || activeRecovery is not null;
+        var busy = running || activeRecovery is not null || activeFileDeletion is not null;
         Drives.IsEnabled = FolderPicker.IsEnabled = OtherDrives.IsEnabled = !busy;
-        RunScan.IsEnabled = !busy && scope is not null;
+        RunScan.IsEnabled = !busy && !selectingScope && scope is not null;
         CancelScan.IsEnabled = running;
         ExportReport.IsEnabled = !busy && displayedScan is not null;
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         UpdateRecoveryControls();
+        UpdateDeleteControl();
     }
 
     private void Cancel(object sender, RoutedEventArgs e)
@@ -348,7 +375,7 @@ public partial class Dashboard : Window
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
-        if ((activeScan ?? activeRecovery) is not { IsCompleted: false } task)
+        if ((activeScan ?? activeRecovery ?? activeFileDeletion) is not { IsCompleted: false } task)
         {
             closing = true;
             return;
@@ -423,6 +450,8 @@ public partial class Dashboard : Window
     private async Task LoadFiles(long? folderId = null, long? selectedId = null)
     {
         var revision = ++fileRevision;
+        fileRowsScanId = null;
+        UpdateDeleteControl();
         if (displayedScan is not { } scan)
         {
             FileGrid.ItemsSource = null;
@@ -464,11 +493,15 @@ public partial class Dashboard : Window
                 };
                 var matches = await Task.Run(() => store.Search(scan.Id, filter, PageSize + 1, offset));
                 if (revision != fileRevision) return;
-                Breadcrumb.Text = scan.Root + " · filtered results";
+                Breadcrumb.Text = scan.Root + " · largest allocated files first";
                 hasNext = matches.Count > PageSize;
                 rows = matches.Take(PageSize).ToArray();
             }
+            var indexedCount = rows.Count;
+            if (deletedFiles.TryGetValue(scan.Id, out var removed))
+                rows = rows.Where(row => !removed.Contains(row.Id)).ToArray();
             FileGrid.ItemsSource = rows;
+            fileRowsScanId = scan.Id;
             if (selectedId is not null && rows.FirstOrDefault(row => row.Id == selectedId) is { } selected)
             {
                 FileGrid.SelectedItem = selected;
@@ -477,7 +510,9 @@ public partial class Dashboard : Window
             UpFolder.IsEnabled = mode == 0 && folder?.ParentId > 0;
             NextPage.IsEnabled = hasNext;
             PreviousPage.IsEnabled = page > 0;
-            PageNote.Text = rows.Count == 0 ? "No matching entries" : $"Showing {offset + 1:N0}–{offset + rows.Count:N0}";
+            PageNote.Text = rows.Count != indexedCount ? $"{rows.Count:N0} remaining on this page"
+                : rows.Count == 0 ? "No matching entries" : $"Showing {offset + 1:N0}–{offset + rows.Count:N0}";
+            UpdateDeleteControl();
         }
         catch (Exception ex) { if (revision == fileRevision) Status.Text = ex.Message; }
     }
@@ -531,6 +566,70 @@ public partial class Dashboard : Window
     }
 
     private void RevealSelected(object sender, RoutedEventArgs e) => Reveal(FileGrid.SelectedItem as StorageEntry ?? folder);
+
+    private void FileSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateDeleteControl();
+
+    private void UpdateDeleteControl()
+    {
+        if (DeleteFileButton is null) return;
+        var file = FileGrid?.SelectedItem as StorageEntry;
+        DeleteFileButton.IsEnabled = ready && !closing && !selectingScope && cancellation is null &&
+            activeScan is null && activeRecovery is null && activeFileDeletion is null &&
+            displayedScan is { } scan && scan.Root == scope?.Root && scan.Id == fileRowsScanId &&
+            file is not null && WindowsStorage.CanDeleteScannedFile(file) &&
+            !(deletedFiles.TryGetValue(scan.Id, out var deleted) && deleted.Contains(file.Id));
+        DeleteFileButton.ToolTip = file switch
+        {
+            not { Kind: "file" } => "Select an indexed file.",
+            { Identity: null or "" } or { ModifiedTicks: <= 0 } => "Scan again to verify this file before deleting it.",
+            _ when !WindowsStorage.CanDeleteScannedFile(file) => "System, read-only, linked and offline files are excluded.",
+            _ => "Permanently delete the selected file."
+        };
+    }
+
+    private async void DeleteSelectedFile(object sender, RoutedEventArgs e)
+    {
+        if (!DeleteFileButton.IsEnabled || displayedScan is not { } scan || FileGrid.SelectedItem is not StorageEntry file) return;
+        var approval = MessageBox.Show(this,
+            $"Permanently delete this file? This bypasses the Recycle Bin.\n\n{file.Path}\n\n" +
+            $"{ByteSizeConverter.Format(file.AllocatedBytes)} allocated at the last scan.",
+            "Delete file permanently", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (approval != MessageBoxResult.Yes || !DeleteFileButton.IsEnabled || displayedScan != scan ||
+            !ReferenceEquals(FileGrid.SelectedItem, file)) return;
+
+        var task = Task.Run(() =>
+        {
+            WindowsStorage.DeleteScannedFile(file);
+            try
+            {
+                store.RecordDeletedFile(scan.Id, file.Id);
+                return true;
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return false; }
+        });
+        activeFileDeletion = task;
+        SetScanning(false);
+        Status.Text = "Verifying and deleting the selected file…";
+        try
+        {
+            var recorded = await task;
+            if (!deletedFiles.TryGetValue(scan.Id, out var deleted)) deletedFiles.Add(scan.Id, deleted = []);
+            deleted.Add(file.Id);
+            UpdateSnapshotNotice();
+            await LoadFiles();
+            Status.Text = recorded ? $"Deleted {file.Name}." : $"Deleted {file.Name}. Scan again to update the saved index.";
+        }
+        catch (Exception ex) { Status.Text = $"Could not delete {file.Name}. {ex.Message}"; }
+        finally
+        {
+            activeFileDeletion = null;
+            SetScanning(false);
+            SchedulePendingDriveRefresh();
+        }
+    }
+
+    private void UpdateSnapshotNotice() => SnapshotNotice.Visibility = displayedScan is { } scan && deletedFiles.ContainsKey(scan.Id)
+        ? Visibility.Visible : Visibility.Collapsed;
 
     private async void FindApplication(object sender, RoutedEventArgs e) => await LoadApplications();
     private async void AppSearchKey(object sender, KeyEventArgs e)
@@ -635,23 +734,64 @@ public partial class Dashboard : Window
         catch (Exception ex) { if (revision == historyRevision) Status.Text = ex.Message; }
     }
 
+    private async void GoMapUp(object sender, RoutedEventArgs e)
+    {
+        if (mapContents?.Directory.ParentId is > 0 and var parent) await LoadTreemap(parent);
+    }
+
+    private async void BrowseMapFolder(object sender, RoutedEventArgs e)
+    {
+        if (mapContents is { } contents) await BrowseFolder(contents.Directory.Id);
+    }
+
+    private async Task LoadTreemap(long directoryId)
+    {
+        if (displayedScan is not { } scan || scan.Root != scope?.Root) return;
+        var revision = ++mapRevision;
+        try
+        {
+            var contents = await Task.Run(() => store.Treemap(scan.Id, directoryId, TreemapLimit));
+            if (revision == mapRevision && scan == displayedScan && scan.Root == scope?.Root) ShowTreemap(contents);
+        }
+        catch (Exception ex) { if (revision == mapRevision) Status.Text = ex.Message; }
+    }
+
+    private const string MapInstructions = "Select a folder to drill down or a file to locate it in the list.";
+
+    private void ShowTreemap(TreemapContents? contents)
+    {
+        mapContents = contents;
+        MapPath.Text = contents is null ? "No completed scan" :
+            Path.GetFileName(contents.Directory.Path) is { Length: > 0 } name ? name : contents.Directory.Path;
+        MapPath.ToolTip = contents?.Directory.Path;
+        BrowseMap.IsEnabled = contents is not null;
+        MapUp.IsEnabled = contents?.Directory.ParentId > 0;
+        MapSummary.Text = contents is null ? "Scan a drive or folder to map its allocated storage."
+            : $"{ByteSizeConverter.Format(contents.Directory.AllocatedBytes)} indexed allocation in this folder" +
+              (contents.RemainingBytes > 0 ? $" · Other indexed items {ByteSizeConverter.Format(contents.RemainingBytes)}" : "");
+        MapDetails.Text = contents?.Entries.Count > 0 ? MapInstructions : "";
+        MapDetails.ToolTip = null;
+        DrawTreemap();
+    }
+
     private void DrawTreemap(object sender, SizeChangedEventArgs e) => DrawTreemap();
 
     private void DrawTreemap()
     {
         Treemap.Children.Clear();
         if (Treemap.ActualWidth < 1 || Treemap.ActualHeight < 1) return;
-        if (tiles.Count == 0)
+        if (mapContents is not { Entries.Count: > 0 } contents)
         {
             var placeholder = new TextBlock { Text = "No indexed allocation to display." };
             placeholder.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             Treemap.Children.Add(placeholder);
             return;
         }
-        var items = tiles.Select(entry => new Tile(entry, entry.AllocatedBytes)).ToList();
-        var omitted = treemapTotal - items.Sum(tile => tile.Bytes);
+        var items = contents.Entries.Select(entry => new Tile(entry, entry.AllocatedBytes)).ToList();
+        var omitted = contents.RemainingBytes;
         if (omitted > 0) items.Add(new(null, omitted));
-        items.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
+        items = items.OrderByDescending(tile => tile.Bytes).ToList();
+        var allocatedTotal = items.Sum(tile => (double)tile.Bytes);
         Paint(0, items.Count, new Rect(0, 0, Treemap.ActualWidth, Treemap.ActualHeight));
 
         void Paint(int first, int last, Rect bounds)
@@ -659,36 +799,54 @@ public partial class Dashboard : Window
             if (last - first == 1)
             {
                 var tile = items[first];
-                if (bounds.Width < 3 || bounds.Height < 3) return;
+                if (bounds.Width <= 0 || bounds.Height <= 0) return;
                 var name = tile.Entry?.Name ?? "Other indexed items";
                 var bytes = ByteSizeConverter.Format(tile.Bytes);
+                var share = (tile.Bytes / allocatedTotal).ToString("P1", CultureInfo.CurrentCulture);
+                var kind = tile.Entry?.Kind == "directory" ? "Folder" : "File";
+                var detail = tile.Entry is null ? $"{name} · {bytes} allocated · {share} of this folder"
+                    : $"{kind} · {bytes} allocated · {share} of this folder · {tile.Entry.Path}";
+                var tooltip = tile.Entry is null ? detail : $"{tile.Entry.Path}\n{kind} · {bytes} allocated · {share} of this folder";
+                var highContrast = SystemParameters.HighContrast;
                 var button = new Button
                 {
-                    Width = bounds.Width - 2,
-                    Height = bounds.Height - 2,
-                    Margin = new Thickness(0),
-                    Padding = new Thickness(6),
-                    Foreground = Brushes.White,
-                    BorderThickness = new Thickness(0),
-                    Background = TileColors[first % TileColors.Length],
-                    Content = bounds.Width >= 65 && bounds.Height >= 30 ? new TextBlock
+                    Width = bounds.Width,
+                    Height = bounds.Height,
+                    Style = (Style)FindResource("MapTile"),
+                    Foreground = highContrast ? SystemColors.HighlightTextBrush : Brushes.White,
+                    Background = highContrast ? SystemColors.HighlightBrush : tile.Entry is null ? RemainderColor :
+                        tile.Entry.Kind == "directory" ? FolderTileColors[first % FolderTileColors.Length] : FileTileColor,
+                    Content = bounds.Width >= 40 && bounds.Height >= 28 ? new TextBlock
                     {
-                        Text = bounds.Height > 52 ? $"{name}\n{bytes}" : name,
+                        Text = bounds.Height >= 46 ? $"{name}\n{bytes}" : name,
+                        FontSize = 12,
                         TextTrimming = TextTrimming.CharacterEllipsis,
-                        MaxWidth = Math.Max(0, bounds.Width - 16)
+                        MaxWidth = bounds.Width - 14
                     } : null,
-                    ToolTip = $"{tile.Entry?.Path ?? name}\n{bytes} allocated"
+                    ToolTip = tooltip
                 };
-                System.Windows.Automation.AutomationProperties.SetName(button, $"{name}, {bytes} allocated");
+                System.Windows.Automation.AutomationProperties.SetName(button, detail);
+                button.MouseEnter += (_, _) => DescribeTile();
+                button.IsKeyboardFocusedChanged += (_, _) => { if (button.IsKeyboardFocused) DescribeTile(); };
                 button.Click += async (_, _) =>
                 {
-                    if (tile.Entry is { Kind: "directory" } child) await BrowseFolder(child.Id);
-                    else await BrowseFolder(1, tile.Entry?.Id);
+                    if (displayedScan?.Root != scope?.Root) return;
+                    if (tile.Entry is { Kind: "directory" } child) await LoadTreemap(child.Id);
+                    else if (tile.Entry is { } file && displayedScan is { } scan &&
+                             deletedFiles.TryGetValue(scan.Id, out var removed) && removed.Contains(file.Id))
+                        Status.Text = $"{file.Name} was deleted after this scan.";
+                    else await BrowseFolder(contents.Directory.Id, tile.Entry?.Id);
                 };
-                Canvas.SetLeft(button, bounds.Left + 1);
-                Canvas.SetTop(button, bounds.Top + 1);
+                Canvas.SetLeft(button, bounds.Left);
+                Canvas.SetTop(button, bounds.Top);
                 Treemap.Children.Add(button);
                 return;
+
+                void DescribeTile()
+                {
+                    MapDetails.Text = detail;
+                    MapDetails.ToolTip = tooltip;
+                }
             }
             var total = items.GetRange(first, last - first).Sum(tile => (double)tile.Bytes);
             var middle = first;
@@ -742,25 +900,47 @@ public partial class Dashboard : Window
 
     private void ThemeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!ready) return;
-        var appUsesLight = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        using (appUsesLight) ApplyTheme(Theme.SelectedIndex == 2 ||
-            (Theme.SelectedIndex == 0 && appUsesLight?.GetValue("AppsUseLightTheme") is 0));
-        DrawHistory();
+        if (!ready || !ReferenceEquals(e.Source, Theme)) return;
+        ApplyControlTheme(Theme.SelectedIndex);
+        ApplyTheme();
     }
 
-    private void ApplyTheme(bool dark)
+    private static void ApplyControlTheme(int selection)
     {
-        Set("PageBackground", "#F2F5F8", "#141B25", SystemColors.WindowBrush);
-        Set("SurfaceBrush", "#FFFFFF", "#1F2936", SystemColors.WindowBrush);
-        Set("TextBrush", "#172337", "#F0F4FA", SystemColors.WindowTextBrush);
-        Set("MutedBrush", "#465A72", "#B6C7DC", SystemColors.WindowTextBrush);
-        Set("AccentBrush", "#0858A5", "#1765A9", SystemColors.HighlightBrush);
-        Set("BorderBrush", "#CCD7E4", "#475970", SystemColors.WindowTextBrush);
-        Resources[SystemColors.WindowTextBrushKey] = Resources["TextBrush"];
-        Resources[SystemColors.ControlTextBrushKey] = Resources["TextBrush"];
-        Resources[SystemColors.WindowBrushKey] = Resources["SurfaceBrush"];
-        Resources[SystemColors.ControlBrushKey] = Resources["SurfaceBrush"];
+        if (Application.Current is not { } application) return;
+#pragma warning disable WPF0001 // ThemeMode applies Fluent to the standard controls and window chrome.
+        application.ThemeMode = selection switch
+        {
+            1 => ThemeMode.Light,
+            2 => ThemeMode.Dark,
+            _ => ThemeMode.System
+        };
+#pragma warning restore WPF0001
+    }
+
+    private void ApplyTheme()
+    {
+        var dark = Theme.SelectedIndex == 2;
+        if (Theme.SelectedIndex <= 0)
+        {
+            using var personalization = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            dark = personalization?.GetValue("AppsUseLightTheme") is 0;
+        }
+        Set("PageBackground", "#F7F7F2", "#171D19", SystemColors.WindowBrush);
+        Set("SurfaceBrush", "#FFFFFF", "#222C26", SystemColors.WindowBrush);
+        Set("InactiveSurfaceBrush", "#EEF0EB", "#2D3931", SystemColors.ControlBrush);
+        Set("TextBrush", "#1C231E", "#F0F5EF", SystemColors.WindowTextBrush);
+        Set("MutedBrush", "#535D55", "#BCCAC0", SystemColors.WindowTextBrush);
+        Set("BorderBrush", "#DCE0D7", "#405148", SystemColors.WindowTextBrush);
+        Set("ControlBorderBrush", "#818E83", "#758C7D", SystemColors.WindowTextBrush);
+        Set("AccentBrush", "#13564F", "#A4E2CC", SystemColors.WindowTextBrush);
+        Set("AccentFillBrush", "#13564F", "#A4E2CC", SystemColors.HighlightBrush);
+        Set("AccentHoverBrush", "#103E39", "#B9EEDC", SystemColors.HighlightBrush);
+        Set("AccentTextBrush", "#FFFFFF", "#152B24", SystemColors.HighlightTextBrush);
+        Set("SelectionBrush", "#DCECE3", "#304B40", SystemColors.HighlightBrush);
+        Set("SelectionTextBrush", "#193F33", "#F0F5EF", SystemColors.HighlightTextBrush);
+        DrawTreemap();
+        DrawHistory();
 
         void Set(string key, string light, string night, Brush highContrast) => Resources[key] =
             SystemParameters.HighContrast ? highContrast : BrushFor(dark ? night : light);
@@ -801,8 +981,10 @@ public partial class Dashboard : Window
         return brush;
     }
 
-    private static readonly Brush[] TileColors = new[] { "#124C83", "#126466", "#414F89", "#284F61", "#355877", "#466678" }
+    private static readonly Brush[] FolderTileColors = new[] { "#165950", "#316347", "#33656C", "#3D705D" }
         .Select(BrushFor).ToArray();
+    private static readonly Brush FileTileColor = BrushFor("#59507B");
+    private static readonly Brush RemainderColor = BrushFor("#555E58");
 
     private sealed record DriveChoice(DriveSummary Value)
     {

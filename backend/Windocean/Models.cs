@@ -41,6 +41,10 @@ public sealed record DirectoryContents(StorageEntry Directory, IReadOnlyList<Sto
 {
     public int Offset { get; init; }
 }
+public sealed record TreemapContents(StorageEntry Directory, IReadOnlyList<StorageEntry> Entries)
+{
+    public long RemainingBytes => Math.Max(0, Directory.AllocatedBytes - Entries.Sum(entry => entry.AllocatedBytes));
+}
 public sealed record AppDetails(ApplicationTotal Application, IReadOnlyList<ComponentTotal> Components,
     IReadOnlyList<StorageEntry> Entries, long LogicalBytes);
 public sealed record Overview(ScanStatus? Scan, ScanStatus? ActiveScan, IReadOnlyList<CategoryTotal> Categories,

@@ -158,7 +158,7 @@ public partial class Dashboard
 
     private void UpdateRecoveryControls()
     {
-        var idle = !closing && activeRecovery is null && activeScan is null && cancellation is null;
+        var idle = !closing && activeRecovery is null && activeScan is null && cancellation is null && activeFileDeletion is null;
         RecoveryToolChoice.IsEnabled = idle;
         PreviewRecoveryButton.IsEnabled = idle && scope is not null && RecoveryToolChoice.SelectedItem is ToolChoice;
         ApplyRecoveryButton.IsEnabled = PreviewRecoveryButton.IsEnabled && recoveryPreview?.Inventory.Items.Count > 0;

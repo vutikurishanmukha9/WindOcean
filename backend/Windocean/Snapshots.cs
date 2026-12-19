@@ -200,20 +200,12 @@ public sealed partial class ScanStore
             """, new { root }, transaction);
     }
 
-    public int SnapshotRetention()
-    {
-        using var db = Open();
-        return db.ExecuteScalar<int>("SELECT COALESCE((SELECT value FROM settings WHERE name = 'snapshotRetention'), 30)");
-    }
+    public int SnapshotRetention() => ReadSetting("snapshotRetention", 30);
 
     public void SetSnapshotRetention(int count)
     {
         if (count is not (5 or 15 or 30)) throw new ArgumentOutOfRangeException(nameof(count));
-        using var db = Open();
-        db.Execute("""
-            INSERT INTO settings (name, value) VALUES ('snapshotRetention', @count)
-            ON CONFLICT(name) DO UPDATE SET value = excluded.value
-            """, new { count });
+        WriteSetting("snapshotRetention", count);
     }
 
     public ScopeCoverage? Coverage(string scanId)

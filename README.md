@@ -20,13 +20,15 @@ To build and launch the Windows desktop app from source, use PowerShell 7 and th
 .\scripts\Start-Windocean.ps1
 ~~~
 
-Choose a drive or folder and select **Scan**. Use the treemap or **Files and folders** to inspect large items. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
+Choose a drive or folder and select **Scan**. **Files and folders** opens with the largest individual files ranked by allocated size. In **Overview**, select a treemap folder to drill down or a file tile to locate it in the list. Select an eligible file and choose **Delete file…** to permanently delete it after confirmation. Scan the same scope again to refresh the storage totals. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
 
 Open **What changed** after a comparable scan to see changes by application, folder, and tracked project. Select a group to inspect the paths behind it. Add tracked project folders in **Settings**. Comparable whole-volume scans show the change in used space alongside the indexed change and the unexplained difference.
 
 Open **Recovery**, choose Docker build cache or NuGet HTTP cache, and select **Preview**. Review the items and approve removal to run the action. WindOcean measures the cache and Windows free space again and saves both results in the **Timeline**. Docker recovery uses the local Docker Desktop Linux engine and supports up to 200 private, unused build-cache records per preview. Docker's cache measurement is inside its Linux engine. WindOcean displays the observed Windows drive change separately. NuGet recovery uses the standard local HTTP cache.
 
 Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The native app stores its index in **%LOCALAPPDATA%\Windocean Clean\storage.sqlite**. Set **WINDOCEAN_DATA_DIRECTORY** before launch to use a different folder.
+
+The Windows app checks GitHub for a newer stable release at startup and shows a dismissible notice when one is available. **View update** opens the official release page. In **Settings**, you can turn off startup checks or select **Check for updates** at any time.
 
 ~~~powershell
 dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release

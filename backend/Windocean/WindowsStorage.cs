@@ -166,18 +166,9 @@ public static class WindowsStorage
             }
         }
         FileIdentity? identity = null;
-        string? stable = null;
-        if (GetIdentity(handle, 18, out var key, FileIdInfoSize))
-        {
-            if (info.NumberOfLinks > 1) identity = new(key.Volume, key.Low, key.High);
-            stable = Stable(key.Volume, key.Low, key.High, basic.CreationTime);
-        }
-        else if (GetFileInformationByHandle(handle, out var legacy))
-        {
-            var index = ((ulong)legacy.FileIndexHigh << 32) | legacy.FileIndexLow;
-            if (info.NumberOfLinks > 1) identity = new(legacy.Volume, index, 0);
-            stable = Stable(legacy.Volume, index, 0, basic.CreationTime);
-        }
+        var key = ReadFileIdentity(handle);
+        var stable = key is { } value ? Stable(value.Volume, value.Low, value.High, basic.CreationTime) : null;
+        if (info.NumberOfLinks > 1) identity = key;
         if (info.NumberOfLinks > 1 && identity is null)
         {
             reason = "The hard-link identity could not be read.";
@@ -185,6 +176,38 @@ public static class WindowsStorage
         }
         measurement = new(info.EndOfFile, allocated, identity, stable, Ticks(basic.LastWriteTime), attributes);
         return true;
+    }
+
+    private static FileIdentity? ReadFileIdentity(SafeFileHandle handle)
+    {
+        if (GetIdentity(handle, 18, out var key, FileIdInfoSize))
+            return new(key.Volume, key.Low, key.High);
+        if (GetFileInformationByHandle(handle, out var legacy))
+        {
+            var index = ((ulong)legacy.FileIndexHigh << 32) | legacy.FileIndexLow;
+            return new(legacy.Volume, index, 0);
+        }
+        return null;
+    }
+
+    private const FileAttributes ProtectedFileAttributes = SkippedAttributes | FileAttributes.Directory |
+        FileAttributes.System | FileAttributes.ReadOnly;
+
+    internal static bool CanDeleteScannedFile(StorageEntry file) => file is { Kind: "file", Identity.Length: > 0, ModifiedTicks: > 0 } &&
+        ((FileAttributes)file.Attributes & ProtectedFileAttributes) == 0;
+
+    internal static void DeleteScannedFile(StorageEntry file)
+    {
+        if (!CanDeleteScannedFile(file)) throw new IOException("This entry is unavailable for deletion.");
+        using var handle = OpenStorageHandle(file.Path, directory: false, delete: true);
+        if (!MatchesStoragePath(handle, file.Path) || !GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
+            !GetStandardInfo(handle, 1, out var info, StandardInfoSize) || ReadFileIdentity(handle) is not { } identity ||
+            (basic.Attributes & ProtectedFileAttributes) != 0 || info.Directory != 0 || info.DeletePending != 0 ||
+            Stable(identity.Volume, identity.Low, identity.High, basic.CreationTime) != file.Identity ||
+            Ticks(basic.LastWriteTime) != file.ModifiedTicks || info.EndOfFile != file.LogicalBytes)
+            throw new IOException("The file changed since the scan or is protected. Scan again to review it.");
+
+        MarkForDeletion(handle);
     }
 
     private static SafeFileHandle OpenMetadata(string path)
@@ -197,8 +220,8 @@ public static class WindowsStorage
 
     internal static string? RecoveryDirectoryIdentity(string path)
     {
-        using var handle = OpenRecoveryHandle(path, directory: true, delete: false);
-        if (!MatchesRecoveryPath(handle, path) || !GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
+        using var handle = OpenStorageHandle(path, directory: true, delete: false);
+        if (!MatchesStoragePath(handle, path) || !GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
             (basic.Attributes & (SkippedAttributes | FileAttributes.Directory)) != FileAttributes.Directory)
             throw new IOException("WindOcean could not verify the cache directory.");
         return GetIdentity(handle, 18, out var identity, FileIdInfoSize)
@@ -207,7 +230,7 @@ public static class WindowsStorage
 
     internal static string ResolveRecoveryDirectory(string path)
     {
-        using var handle = OpenRecoveryHandle(path, directory: true, delete: false, followAlias: true);
+        using var handle = OpenStorageHandle(path, directory: true, delete: false, followAlias: true);
         if (!GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
             (basic.Attributes & (SkippedAttributes | FileAttributes.Directory)) != FileAttributes.Directory ||
             FinalRecoveryPath(handle) is not { } resolved)
@@ -218,15 +241,14 @@ public static class WindowsStorage
 
     internal static RecoveryItem? InspectRecoveryFile(string path, RecoveryItem? approved = null)
     {
-        using var handle = OpenRecoveryHandle(path, directory: false, delete: approved is not null);
-        if (!MatchesRecoveryPath(handle, path)) return null;
+        using var handle = OpenStorageHandle(path, directory: false, delete: approved is not null);
+        if (!MatchesStoragePath(handle, path)) return null;
         if (!GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
             !GetStandardInfo(handle, 1, out var info, StandardInfoSize) ||
             !GetIdentity(handle, 18, out var identity, FileIdInfoSize))
             throw new IOException("The cache file could not be measured.");
 
-        const FileAttributes unsupported = SkippedAttributes | FileAttributes.Directory | FileAttributes.System |
-            FileAttributes.ReadOnly | SpecialAllocation;
+        const FileAttributes unsupported = ProtectedFileAttributes | SpecialAllocation;
         if ((basic.Attributes & unsupported) != 0 || info.Directory != 0 || info.DeletePending != 0 ||
             info.NumberOfLinks != 1 || info.AllocationSize < 0 || info.EndOfFile < 0) return null;
         var stable = Stable(identity.Volume, identity.Low, identity.High, basic.CreationTime);
@@ -234,14 +256,19 @@ public static class WindowsStorage
         var item = new RecoveryItem(path, path, info.AllocationSize, $"{stable}:{basic.LastWriteTime}:{info.EndOfFile}");
         if (approved is null) return item;
         if (item != approved) return null;
-        const int fileDispositionInfo = 4;
-        byte deleteFile = 1;
-        if (!SetFileInformationByHandle(handle, fileDispositionInfo, ref deleteFile, 1))
-            throw new IOException("Windows would not remove the reviewed cache file.");
+        MarkForDeletion(handle);
         return item;
     }
 
-    private static SafeFileHandle OpenRecoveryHandle(string path, bool directory, bool delete, bool followAlias = false)
+    private static void MarkForDeletion(SafeFileHandle handle)
+    {
+        const int fileDispositionInfo = 4;
+        byte deleteFile = 1;
+        if (!SetFileInformationByHandle(handle, fileDispositionInfo, ref deleteFile, 1))
+            throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message);
+    }
+
+    private static SafeFileHandle OpenStorageHandle(string path, bool directory, bool delete, bool followAlias = false)
     {
         const uint readAttributes = 0x80, deleteAccess = 0x10000, openExisting = 3;
         const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, backupSemantics = 0x02000000;
@@ -254,7 +281,7 @@ public static class WindowsStorage
         throw new IOException(new System.ComponentModel.Win32Exception(error).Message);
     }
 
-    private static bool MatchesRecoveryPath(SafeFileHandle handle, string path) =>
+    private static bool MatchesStoragePath(SafeFileHandle handle, string path) =>
         string.Equals(FinalRecoveryPath(handle), ExtendedPath(path), StringComparison.OrdinalIgnoreCase);
 
     private static string? FinalRecoveryPath(SafeFileHandle handle)

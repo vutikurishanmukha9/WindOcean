@@ -57,6 +57,9 @@ public sealed partial class ScanStore
               hidden INTEGER NOT NULL, category TEXT NOT NULL, applicationId TEXT, component TEXT, confidence TEXT,
               PRIMARY KEY(scanId, id)
             );
+            CREATE TABLE IF NOT EXISTS deletedFiles (
+              scanId TEXT NOT NULL, entryId INTEGER NOT NULL, PRIMARY KEY(scanId, entryId)
+            ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS entry_parent ON entries(scanId, parentId, kind, allocatedBytes DESC);
             CREATE INDEX IF NOT EXISTS entry_hidden ON entries(scanId, allocatedBytes DESC, id) WHERE hidden = 1;
             CREATE TABLE IF NOT EXISTS applications (
@@ -135,7 +138,7 @@ public sealed partial class ScanStore
     }
 
     private const string IncompleteScans = "scanId IN (SELECT id FROM scans WHERE status IN ('interrupted','cancelled','failed'))";
-    private static readonly string[] DetailTables = ["entries", "applications", "applicationFootprints", "categories", "scanIssues"];
+    private static readonly string[] DetailTables = ["entries", "applications", "applicationFootprints", "categories", "scanIssues", "deletedFiles"];
 
     private static void DeleteDetails(SqliteConnection db, SqliteTransaction transaction, string condition, object? parameters = null)
     {
@@ -168,6 +171,25 @@ public sealed partial class ScanStore
         {
             System.Diagnostics.Trace.TraceWarning("Index space reclamation was deferred: {0}", ex.Message);
         }
+    }
+
+    internal bool CheckForUpdatesOnStartup() => ReadSetting("checkForUpdatesOnStartup", 1) != 0;
+
+    internal void SetCheckForUpdatesOnStartup(bool enabled) => WriteSetting("checkForUpdatesOnStartup", enabled ? 1 : 0);
+
+    private int ReadSetting(string name, int fallback)
+    {
+        using var db = Open();
+        return db.ExecuteScalar<int>("SELECT COALESCE((SELECT value FROM settings WHERE name = @name), @fallback)", new { name, fallback });
+    }
+
+    private void WriteSetting(string name, int value)
+    {
+        using var db = Open();
+        db.Execute("""
+            INSERT INTO settings (name, value) VALUES (@name, @value)
+            ON CONFLICT(name) DO UPDATE SET value = excluded.value
+            """, new { name, value });
     }
 
     private SqliteConnection Open()
@@ -481,17 +503,35 @@ public sealed partial class ScanStore
         return new(directory, entries, total) { Offset = offset };
     }
 
-    public IReadOnlyList<StorageEntry> Treemap(string scanId, long id, int limit)
+    public TreemapContents? Treemap(string scanId, long id, int limit)
     {
         using var db = Open();
-        return db.Query<StorageEntry>($"""
+        using var transaction = db.BeginTransaction(deferred: true);
+        var directory = db.QuerySingleOrDefault<StorageEntry>(
+            $"SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND id = @id AND kind = 'directory'",
+            new { scanId, id }, transaction);
+        if (directory is null) return null;
+        var entries = db.Query<StorageEntry>($"""
             SELECT {EntryColumns} FROM entries WHERE scanId = @scanId AND parentId = @id AND allocatedBytes > 0
             ORDER BY allocatedBytes DESC, id LIMIT @limit
-            """, new { scanId, id, limit }).AsList();
+            """, new { scanId, id, limit }, transaction).AsList();
+        return new(directory, entries);
     }
 
     public IReadOnlyList<StorageEntry> Files(string scanId, string mode, int limit, int offset)
         => Search(scanId, new FileQuery(Mode: mode), limit, offset);
+
+    internal HashSet<long> DeletedFileIds(string scanId)
+    {
+        using var db = Open();
+        return db.Query<long>("SELECT entryId FROM deletedFiles WHERE scanId = @scanId", new { scanId }).ToHashSet();
+    }
+
+    internal void RecordDeletedFile(string scanId, long entryId)
+    {
+        using var db = Open();
+        db.Execute("INSERT OR IGNORE INTO deletedFiles (scanId, entryId) VALUES (@scanId, @entryId)", new { scanId, entryId });
+    }
 
     public IReadOnlyList<StorageEntry> Search(string scanId, FileQuery query, int limit, int offset)
     {

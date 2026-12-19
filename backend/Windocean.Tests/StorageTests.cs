@@ -33,6 +33,68 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void TreemapUsesTheSelectedFoldersAllocationAndImmediateChildren()
+    {
+        var store = new ScanStore(Path.Join(temporary, "index.sqlite"));
+        const string root = @"W:\";
+        var scan = NewScan(root);
+        store.Create(scan, new DriveSummary(root, "Fixture", "NTFS", 1000, 900));
+        store.SaveBatch(scan.Id,
+        [
+            Entry(1, 0, root, "directory", 100),
+            Entry(2, 1, @"W:\data", "directory", 70),
+            Entry(3, 1, @"W:\root.bin", "file", 30),
+            Entry(4, 2, @"W:\data\secondary.bin", "file", 10),
+            Entry(5, 2, @"W:\data\largest.bin", "file", 60),
+            Entry(6, 2, @"W:\data\empty.bin", "file", 0)
+        ], []);
+
+        var map = Assert.IsType<TreemapContents>(store.Treemap(scan.Id, 2, 1));
+        Assert.Equal(70, map.Directory.AllocatedBytes);
+        Assert.Equal(5, Assert.Single(map.Entries).Id);
+        Assert.Equal(10, map.RemainingBytes);
+        Assert.Equal(new long[] { 5, 3, 4, 6 }, store.Search(scan.Id, new(), 10, 0).Select(file => file.Id));
+        Assert.Null(store.Treemap(scan.Id, 5, 10));
+
+        static StorageEntry Entry(long id, long parent, string path, string kind, long bytes) =>
+            new(id, parent, Path.GetFileName(path), path, kind, bytes, bytes, false, "Other", null, null, null);
+    }
+
+    [Fact]
+    public async Task DeleteScannedFileChecksTheIndexedFileBeforeDeleting()
+    {
+        var target = Directory.CreateDirectory(Path.Join(temporary, "fixture")).FullName;
+        var index = Directory.CreateDirectory(Path.Join(temporary, "index")).FullName;
+        var kept = Path.Join(target, "replaced.bin");
+        var removed = Path.Join(target, "remove.bin");
+        File.WriteAllBytes(kept, new byte[8192]);
+        File.WriteAllBytes(removed, new byte[4096]);
+        var session = new StorageSession(index);
+        var scan = await session.ScanAsync(WindowsStorage.GetScope(target, index), null, CancellationToken.None);
+        Assert.Equal("completed", scan.Status);
+        var files = session.Store.Search(scan.Id, new(), 10, 0);
+        var stale = Assert.Single(files, file => file.Path == kept);
+        var current = Assert.Single(files, file => file.Path == removed);
+        File.Move(kept, Path.Join(target, "original.bin"));
+        File.WriteAllBytes(kept, new byte[8192]);
+        File.SetLastWriteTimeUtc(kept, new DateTime(stale.ModifiedTicks, DateTimeKind.Utc));
+
+        Assert.Throws<IOException>(() => WindowsStorage.DeleteScannedFile(stale));
+        Assert.True(File.Exists(kept));
+        Assert.Throws<IOException>(() => WindowsStorage.DeleteScannedFile(current with { Identity = null }));
+        Assert.True(File.Exists(removed));
+        WindowsStorage.DeleteScannedFile(current);
+        Assert.False(File.Exists(removed));
+        session.Store.RecordDeletedFile(scan.Id, current.Id);
+        Assert.Contains(current.Id, new StorageSession(index).Store.DeletedFileIds(scan.Id));
+        Assert.Contains(session.Store.Search(scan.Id, new(), 10, 0), file => file.Path == removed);
+        var refreshed = await session.ScanAsync(WindowsStorage.GetScope(target, index), null, CancellationToken.None);
+        Assert.Equal("completed", refreshed.Status);
+        Assert.Empty(session.Store.DeletedFileIds(scan.Id));
+        Assert.DoesNotContain(session.Store.Search(refreshed.Id, new(), 10, 0), file => file.Path == removed);
+    }
+
+    [Fact]
     public async Task ScanIndexesHiddenEntriesAndCountsHardLinksOnce()
     {
         if (!OperatingSystem.IsWindows()) return;

@@ -10,18 +10,133 @@
     <Window.Resources>
         <local:ByteSizeConverter x:Key="Bytes"/>
         <local:ByteSizeConverter x:Key="SignedBytes" Signed="True"/>
-        <Style TargetType="Button">
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="12,7"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter x:Name="ButtonLabel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                                <Setter TargetName="ButtonLabel" Property="TextElement.Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource InactiveSurfaceBrush}"/>
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                                <Setter TargetName="ButtonLabel" Property="TextElement.Foreground" Value="{DynamicResource MutedBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource InactiveSurfaceBrush}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource AccentFillBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
+        </Style>
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
+        <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Margin" Value="0,0,4,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabFace" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter x:Name="TabLabel" ContentSource="Header" RecognizesAccessKey="True"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabFace" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabFace" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                                <Setter TargetName="TabFace" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="TabLabel" Property="TextElement.Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TabFace" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="FilterField" TargetType="StackPanel">
+            <Setter Property="Margin" Value="0,0,12,6"/>
+        </Style>
+        <Style x:Key="FilterLabel" TargetType="Label">
+            <Setter Property="Padding" Value="0,0,0,4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+        </Style>
+        <Style x:Key="FileTextCell" TargetType="TextBlock">
+            <Setter Property="Margin" Value="8,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+        <Style x:Key="MapTile" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="TileBorder" Background="{TemplateBinding Background}" BorderThickness="1"
+                                BorderBrush="{DynamicResource SurfaceBrush}" ClipToBounds="True">
+                            <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TileBorder" Property="BorderBrush" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="TileBorder" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="TileBorder" Property="BorderBrush" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="Muted" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -45,7 +160,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
         </Style>
-        <Style TargetType="DataGrid">
+        <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
             <Setter Property="AutoGenerateColumns" Value="False"/>
             <Setter Property="IsReadOnly" Value="True"/>
             <Setter Property="CanUserAddRows" Value="False"/>
@@ -62,43 +177,49 @@
             <Setter Property="EnableColumnVirtualization" Value="True"/>
             <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
         </Style>
-        <Style TargetType="DataGridColumnHeader">
+        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
             <Setter Property="Padding" Value="8,8"/>
             <Setter Property="Background" Value="{DynamicResource PageBackground}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
-        <Style TargetType="DataGridCell">
+        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
             <Setter Property="Padding" Value="8,3"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Style.Triggers>
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style TargetType="TabItem">
-            <Setter Property="Padding" Value="13,8"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
-        </Style>
     </Window.Resources>
-    <Grid Margin="24,18">
+    <Grid x:Name="DashboardCanvas" Background="{DynamicResource PageBackground}" UseLayoutRounding="True">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <DockPanel Margin="0,0,0,16">
+        <DockPanel Margin="24,14,24,12">
             <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="125" VerticalAlignment="Center"
                       AutomationProperties.Name="Appearance" SelectionChanged="ThemeChanged">
                 <ComboBoxItem Content="System theme"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/>
             </ComboBox>
             <StackPanel>
-                <TextBlock Text="Windocean Clean" FontSize="31" FontWeight="SemiBold"/>
+                <TextBlock Text="Windocean Clean" FontSize="31" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
                 <TextBlock Style="{StaticResource Muted}" Text="Storage analysis for this PC. Scans read file metadata and keep the index on this device."/>
             </StackPanel>
         </DockPanel>
-        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,14">
+        <Border x:Name="UpdateNotice" Grid.Row="1" Visibility="Collapsed" Margin="24,0,24,10" Padding="12,6" CornerRadius="6"
+                Background="{DynamicResource SelectionBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                    <Button Content="_View update" Style="{StaticResource Primary}" Click="OpenUpdateRelease"/>
+                    <Button Content="_Later" Click="DismissUpdate" Margin="0"/>
+                </StackPanel>
+                <TextBlock x:Name="UpdateNoticeMessage" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold"
+                           Foreground="{DynamicResource SelectionTextBrush}" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </Border>
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="24,0,24,10" Padding="15,8">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                     <Button x:Name="FolderPicker" Content="Choose _folder…" Click="ChooseFolder"/>
@@ -107,18 +228,29 @@
                     <Button x:Name="ExportReport" Content="_Export…" Click="Export" Margin="0"/>
                 </StackPanel>
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal">
-                        <ComboBox x:Name="Drives" Width="210" AutomationProperties.Name="Scan drive"
-                                  SelectionChanged="DriveChanged"/>
+                    <WrapPanel>
+                        <ComboBox x:Name="Drives" Width="185" AutomationProperties.Name="Scan drive"
+                                  SelectionChanged="DriveChanged" Margin="0,0,10,3"/>
                         <CheckBox x:Name="OtherDrives" Content="Show removable drives" VerticalAlignment="Center"
-                                  Margin="10,0,0,0" Checked="DriveOptionsChanged" Unchecked="DriveOptionsChanged"/>
-                    </StackPanel>
-                    <TextBlock x:Name="ScopeName" Style="{StaticResource Muted}" Margin="0,5,0,0"/>
+                                  Margin="0,0,0,3" Checked="DriveOptionsChanged" Unchecked="DriveOptionsChanged"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="ScopeName" Style="{StaticResource Muted}" Margin="0,5,0,0"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </DockPanel>
         </Border>
-        <TabControl x:Name="Navigation" Grid.Row="2" Padding="0" BorderThickness="0" Background="Transparent"
+        <TabControl x:Name="Navigation" Grid.Row="3" Margin="24,0" Padding="0" BorderThickness="0" Background="Transparent"
                     SelectionChanged="TabChanged">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <TabPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent"
+                                          Margin="{TemplateBinding Padding}"/>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
             <TabItem Header="_What changed">
                 <Grid Margin="0,14,0,0">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -173,7 +305,7 @@
                     </Grid>
                 </Grid>
             </TabItem>
-            <TabItem Header="_Overview">
+            <TabItem x:Name="OverviewTab" Header="_Overview">
                 <Grid Margin="0,13,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
@@ -205,9 +337,16 @@
                         <Border Style="{StaticResource Card}">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Top">
-                                    <TextBlock Text="Largest items in this scope" Style="{StaticResource Heading}"/>
-                                    <TextBlock Text="Select an item to inspect it. Only indexed allocation is represented." Style="{StaticResource Muted}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Allocation treemap" Style="{StaticResource Heading}"/>
+                                    <DockPanel Margin="0,0,0,5">
+                                        <Button x:Name="BrowseMap" DockPanel.Dock="Right" Content="List items" Click="BrowseMapFolder" Margin="0" IsEnabled="False"/>
+                                        <Button x:Name="MapUp" DockPanel.Dock="Right" Content="Up" Click="GoMapUp" IsEnabled="False"/>
+                                        <TextBlock x:Name="MapPath" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="MapSummary" Style="{StaticResource Muted}" Margin="0,0,0,8"/>
                                 </StackPanel>
+                                <TextBlock DockPanel.Dock="Bottom" x:Name="MapDetails" Style="{StaticResource Muted}" Margin="0,7,0,0"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                                 <Canvas x:Name="Treemap" SizeChanged="DrawTreemap" ClipToBounds="True"/>
                             </DockPanel>
                         </Border>
@@ -234,55 +373,84 @@
                     <TextBlock Grid.Row="2" x:Name="OverviewNote" Style="{StaticResource Muted}" Margin="1,10,0,1"/>
                 </Grid>
             </TabItem>
-            <TabItem x:Name="FilesTab" Header="_Files and folders">
-                <Grid Margin="0,14,0,0">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TabItem x:Name="FilesTab" Header="_Files and folders" IsSelected="True">
+                <Grid Margin="0,8,0,0">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <DockPanel Margin="0,0,0,8">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                             <Button Content="_Up" x:Name="UpFolder" Click="GoUp"/>
                             <Button Content="Scope _root" Click="GoRoot"/>
                             <Button Content="_Reveal" Click="RevealSelected"/>
+                            <Button x:Name="DeleteFileButton" Content="_Delete file…" Click="DeleteSelectedFile" IsEnabled="False"
+                                    ToolTipService.ShowOnDisabled="True"/>
                         </StackPanel>
-                        <TextBlock x:Name="Breadcrumb" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="Breadcrumb" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     </DockPanel>
-                    <WrapPanel Grid.Row="1" Margin="0,0,0,6">
-                        <ComboBox x:Name="FileMode" Width="143" AutomationProperties.Name="File view" SelectionChanged="FileModeChanged" Margin="0,0,8,5">
-                            <ComboBoxItem Content="Browse folders"/><ComboBoxItem Content="Search all files"/>
-                            <ComboBoxItem Content="Hidden"/><ComboBoxItem Content="System"/>
-                            <ComboBoxItem Content="Developer data"/><ComboBoxItem Content="Caches"/>
-                        </ComboBox>
-                        <TextBox x:Name="FileText" Width="190" AutomationProperties.Name="Name or path contains" ToolTip="Name or path contains" Margin="0,0,8,5"/>
-                        <Button Content="_Apply filters" Click="SearchFiles" Margin="0,0,8,5"/>
-                        <Button Content="Clear" Click="ClearFilters" Margin="0,0,8,5"/>
-                    </WrapPanel>
-                    <WrapPanel Grid.Row="2" Margin="0,0,0,7">
-                        <TextBlock Text="Extension" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="Extension" Width="67" AutomationProperties.Name="File extension" Margin="0,0,12,0"/>
-                        <TextBlock Text="Minimum MiB" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="Minimum" Width="55" AutomationProperties.Name="Minimum allocated size in MiB" Margin="0,0,12,0"/>
-                        <TextBlock Text="Modified before" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <DatePicker x:Name="Modified" Width="122" AutomationProperties.Name="Modified before" Margin="0,0,12,0"/>
-                        <TextBlock Text="Owner" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="OwnerFilter" Width="92" AutomationProperties.Name="Application owner" Margin="0,0,12,0"/>
-                        <TextBlock Text="Within" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="Location" Width="135" AutomationProperties.Name="Folder path prefix"/>
-                    </WrapPanel>
-                    <DataGrid Grid.Row="3" x:Name="FileGrid" MouseDoubleClick="OpenFileRow" KeyDown="OpenFileKey">
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,8" Padding="12,8,12,4">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,3">
+                                <StackPanel Width="150" Style="{StaticResource FilterField}">
+                                    <Label Content="File view" Target="{Binding ElementName=FileMode}" Style="{StaticResource FilterLabel}"/>
+                                    <ComboBox x:Name="FileMode" SelectedIndex="1" AutomationProperties.Name="File view" SelectionChanged="FileModeChanged">
+                                        <ComboBoxItem Content="Browse folders"/><ComboBoxItem Content="Largest files"/>
+                                        <ComboBoxItem Content="Hidden"/><ComboBoxItem Content="System"/>
+                                        <ComboBoxItem Content="Developer data"/><ComboBoxItem Content="Caches"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Width="215" Style="{StaticResource FilterField}">
+                                    <Label Content="Name or path contains" Target="{Binding ElementName=FileText}" Style="{StaticResource FilterLabel}"/>
+                                    <TextBox x:Name="FileText" AutomationProperties.Name="Name or path contains"/>
+                                </StackPanel>
+                                <Button Content="_Apply filters" Click="SearchFiles" VerticalAlignment="Bottom" Margin="0,0,8,6"/>
+                                <Button Content="Clear" Click="ClearFilters" VerticalAlignment="Bottom" Margin="0,0,0,6"/>
+                            </WrapPanel>
+                            <WrapPanel>
+                                <StackPanel Width="88" Style="{StaticResource FilterField}">
+                                    <Label Content="Extension" Target="{Binding ElementName=Extension}" Style="{StaticResource FilterLabel}"/>
+                                    <TextBox x:Name="Extension" AutomationProperties.Name="File extension"/>
+                                </StackPanel>
+                                <StackPanel Width="116" Style="{StaticResource FilterField}">
+                                    <Label Content="Minimum MiB" Target="{Binding ElementName=Minimum}" Style="{StaticResource FilterLabel}"/>
+                                    <TextBox x:Name="Minimum" AutomationProperties.Name="Minimum allocated size in MiB"/>
+                                </StackPanel>
+                                <StackPanel Width="148" Style="{StaticResource FilterField}">
+                                    <Label Content="Modified before" Target="{Binding ElementName=Modified}" Style="{StaticResource FilterLabel}"/>
+                                    <DatePicker x:Name="Modified" AutomationProperties.Name="Modified before"/>
+                                </StackPanel>
+                                <StackPanel Width="130" Style="{StaticResource FilterField}">
+                                    <Label Content="Owner" Target="{Binding ElementName=OwnerFilter}" Style="{StaticResource FilterLabel}"/>
+                                    <TextBox x:Name="OwnerFilter" AutomationProperties.Name="Application owner"/>
+                                </StackPanel>
+                                <StackPanel Width="174" Style="{StaticResource FilterField}">
+                                    <Label Content="Folder path" Target="{Binding ElementName=Location}" Style="{StaticResource FilterLabel}"/>
+                                    <TextBox x:Name="Location" AutomationProperties.Name="Folder path prefix"/>
+                                </StackPanel>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <DataGrid Grid.Row="2" x:Name="FileGrid" MouseDoubleClick="OpenFileRow" KeyDown="OpenFileKey"
+                              SelectionChanged="FileSelectionChanged" CanUserSortColumns="False">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.3*"/>
-                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="76"/>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.3*" MinWidth="95" ElementStyle="{StaticResource FileTextCell}"/>
                             <DataGridTextColumn Header="Allocated" Binding="{Binding AllocatedBytes, Converter={StaticResource Bytes}}" Width="99"/>
                             <DataGridTextColumn Header="Logical" Binding="{Binding LogicalBytes, Converter={StaticResource Bytes}}" Width="99"/>
+                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="76"/>
                             <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="145"/>
                             <DataGridTextColumn Header="Modified" Binding="{Binding Modified, StringFormat=d}" Width="97"/>
-                            <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="2*"/>
+                            <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="2*" MinWidth="110" ElementStyle="{StaticResource FileTextCell}"/>
                         </DataGrid.Columns>
                     </DataGrid>
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button x:Name="PreviousPage" Content="Previous" Click="PageBack"/>
-                        <Button x:Name="NextPage" Content="Next" Click="PageForward"/>
-                        <TextBlock x:Name="PageNote" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
-                    </StackPanel>
+                    <DockPanel Grid.Row="3" Margin="0,8,0,0">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                            <Button x:Name="PreviousPage" Content="Previous" Click="PageBack"/>
+                            <Button x:Name="NextPage" Content="Next" Click="PageForward"/>
+                            <TextBlock x:Name="PageNote" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
+                        </StackPanel>
+                        <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource MutedBrush}" Text="{Binding SelectedItem.Path, ElementName=FileGrid}"
+                                   ToolTip="{Binding SelectedItem.Path, ElementName=FileGrid}"/>
+                    </DockPanel>
                 </Grid>
             </TabItem>
             <TabItem x:Name="AppsTab" Header="_Applications">
@@ -416,27 +584,45 @@
                 </DockPanel>
             </TabItem>
             <TabItem Header="_Settings">
-                <StackPanel Margin="0,14,0,0" MaxWidth="690" HorizontalAlignment="Left">
-                    <TextBlock Text="Snapshot retention" Style="{StaticResource Heading}"/>
-                    <TextBlock Text="Keep this many completed snapshots per drive or folder. Older summaries are removed from the local index after the next scan of that scope."
-                               Style="{StaticResource Muted}" Margin="0,0,0,8"/>
-                    <ComboBox x:Name="Retention" Width="164" HorizontalAlignment="Left"
-                              AutomationProperties.Name="Completed snapshots to retain" SelectionChanged="RetentionChanged"/>
-                    <TextBlock Text="Local index folder" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
-                    <TextBox x:Name="IndexFolder" IsReadOnly="True" Padding="8,5" AutomationProperties.Name="Local index folder"/>
-                    <TextBlock Text="Project folders" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
-                    <TextBlock Text="Track projects by folder in future scan comparisons." Style="{StaticResource Muted}" Margin="0,0,0,6"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                        <Button Content="_Add project folder" Click="AddProject"/>
-                        <Button Content="_Remove selected project" Click="RemoveProject"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,14,0,0">
+                    <StackPanel MaxWidth="690" HorizontalAlignment="Left">
+                        <TextBlock Text="Updates" Style="{StaticResource Heading}"/>
+                        <TextBlock x:Name="InstalledUpdateVersion" Style="{StaticResource Muted}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="StartupUpdateCheck" Content="Check GitHub for updates when Windocean opens"
+                                  IsEnabled="False" Click="StartupUpdateCheckChanged" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,24">
+                            <Button x:Name="CheckForUpdatesButton" Content="Check for _updates" IsEnabled="False" Click="CheckForUpdates"/>
+                            <TextBlock x:Name="UpdateCheckStatus" VerticalAlignment="Center" Style="{StaticResource Muted}"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                        <TextBlock Text="Snapshot retention" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="Keep this many completed snapshots per drive or folder. Older summaries are removed from the local index after the next scan of that scope."
+                                   Style="{StaticResource Muted}" Margin="0,0,0,8"/>
+                        <ComboBox x:Name="Retention" Width="164" HorizontalAlignment="Left"
+                                  AutomationProperties.Name="Completed snapshots to retain" SelectionChanged="RetentionChanged"/>
+                        <TextBlock Text="Local index folder" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
+                        <TextBox x:Name="IndexFolder" IsReadOnly="True" Padding="8,5" AutomationProperties.Name="Local index folder"/>
+                        <TextBlock Text="Project folders" Style="{StaticResource Heading}" Margin="0,24,0,8"/>
+                        <TextBlock Text="Track projects by folder in future scan comparisons." Style="{StaticResource Muted}" Margin="0,0,0,6"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Button Content="_Add project folder" Click="AddProject"/>
+                            <Button Content="_Remove selected project" Click="RemoveProject"/>
+                        </StackPanel>
+                        <ListBox x:Name="ProjectFolders" MaxHeight="150" AutomationProperties.Name="Tracked project folders"/>
                     </StackPanel>
-                    <ListBox x:Name="ProjectFolders" MaxHeight="150" AutomationProperties.Name="Tracked project folders"/>
-                </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
-        <DockPanel Grid.Row="3" Margin="1,10,0,0">
-            <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="128" Height="5" IsIndeterminate="True" Visibility="Collapsed"/>
-            <TextBlock x:Name="Status" Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" Text="Choose a drive or folder to start."/>
-        </DockPanel>
+        <Border Grid.Row="4" Margin="24,8,24,14" Padding="12,6" CornerRadius="6"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+            <DockPanel>
+                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="128" Height="5" IsIndeterminate="True" Visibility="Collapsed"/>
+                <StackPanel>
+                    <TextBlock x:Name="Status" Style="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" Text="Choose a drive or folder to start."/>
+                    <TextBlock x:Name="SnapshotNotice" Style="{StaticResource Muted}" Visibility="Collapsed"
+                               Text="Some files were deleted after this scan. Scan again to update the storage totals."/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
     </Grid>
 </Window>
