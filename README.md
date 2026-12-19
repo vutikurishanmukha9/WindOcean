@@ -42,7 +42,7 @@ Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone execut
 
 ## Code signing policy
 
-SignPath Foundation enrollment is pending. The v0.2.1 executable was released unsigned. Signed releases will carry the following credit. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+The v0.2.1 executable is unsigned. The GitHub release workflow is ready for a SignPath account and verifies the signature and timestamp before publishing a new executable. Releases signed through the Foundation program would credit [SignPath.io](https://about.signpath.io/) and [SignPath Foundation](https://signpath.org/).
 
 The repository maintainer, [Shanmukh](https://github.com/vutikurishanmukha9), is responsible for commits, reviews, and approving release signing requests. The desktop app processes scans locally and network transfer of reports depends on what the user does with exported files. See the [desktop privacy policy](shared/docs/desktop-privacy.md) and the [SignPath setup guide](shared/docs/signpath.md).
 
