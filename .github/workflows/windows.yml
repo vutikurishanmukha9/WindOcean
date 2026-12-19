@@ -57,8 +57,8 @@ jobs:
               $versionInfo.FileVersion -cne "$version.0") {
             throw 'The standalone executable metadata does not match the SignPath artifact configuration.'
           }
-          if ($env:GITHUB_REF_NAME -ceq 'v0.2.2' -and (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
-            throw 'The v0.2.2 release asset must be the unsigned executable.'
+          if ($env:GITHUB_REF_NAME -ceq 'v0.2.3' -and (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
+            throw 'The v0.2.3 release asset must be the unsigned executable.'
           }
           ./scripts/Test-WindowsDesktop.ps1 -Executable $exe
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -74,7 +74,7 @@ jobs:
           overwrite: true
 
   sign:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name != 'v0.2.2'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name != 'v0.2.3'
     needs: build
     runs-on: windows-latest
     permissions:
@@ -124,8 +124,8 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
-      ((github.ref_name == 'v0.2.2' && needs.sign.result == 'skipped') ||
-      (github.ref_name != 'v0.2.2' && needs.sign.result == 'success'))
+      ((github.ref_name == 'v0.2.3' && needs.sign.result == 'skipped') ||
+      (github.ref_name != 'v0.2.3' && needs.sign.result == 'success'))
     needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
@@ -133,13 +133,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ github.ref_name == 'v0.2.2' && 'windocean-unsigned' || 'windows-release' }}
+          name: ${{ github.ref_name == 'v0.2.3' && 'windocean-unsigned' || 'windows-release' }}
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == 'v0.2.2' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'v0.2.3' ]]; then
             sha256sum Windocean.exe > Windocean.exe.sha256
             cat > release-notes.md <<'UNSIGNED_NOTES'
           Download **Windocean.exe** and double-click it on Windows 11 x64. The standalone app includes the .NET runtime and is free under the MIT License.
@@ -148,9 +148,10 @@ jobs:
 
           ### What's changed
 
-          - Improved file search, treemap navigation, and storage change details.
-          - Fixed recovery history so unexpected errors leave a clear result in the timeline.
-          - Fixed several keyboard shortcuts and improved compatibility with alternate profile paths.
+          - Ranked the largest individual files first in **Files and folders**, with confirmed permanent file deletion (bypassing the Recycle Bin) and identity/attribute safety checks.
+          - Added interactive **Overview** treemap drill-down and quick navigation from file tiles to the file list.
+          - Added optional GitHub update checks on startup with a dismissible notice and controls in **Settings**.
+          - Improved Windows light and dark theme handling, including automatic updates when the system theme changes.
           UNSIGNED_NOTES
           else
             cat > release-notes.md <<'SIGNED_NOTES'

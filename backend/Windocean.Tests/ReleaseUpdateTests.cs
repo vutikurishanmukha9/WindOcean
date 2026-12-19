@@ -47,17 +47,18 @@ public sealed class ReleaseUpdateTests
     }
 
     private static HttpResponseMessage Published(string tag, bool draft = false, bool prerelease = false,
-        string asset = "Windocean.exe", string state = "uploaded") => new(HttpStatusCode.OK)
-    {
-        Content = new StringContent(JsonSerializer.Serialize(new
+        string asset = "Windocean.exe", string state = "uploaded") =>
+        new(HttpStatusCode.OK)
         {
-            tag_name = tag,
-            draft,
-            prerelease,
-            html_url = "https://example.com/untrusted",
-            assets = new[] { new { name = asset, state, size = 65000000 } }
-        }))
-    };
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                tag_name = tag,
+                draft,
+                prerelease,
+                html_url = "https://example.com/untrusted",
+                assets = new[] { new { name = asset, state, size = 65000000 } }
+            }))
+        };
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
     {
