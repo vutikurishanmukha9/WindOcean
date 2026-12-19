@@ -38,11 +38,11 @@ The standalone publish writes a self-contained app to **artifacts/native-win-x64
 
 Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
 
-Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. After signing is configured, push a stable version tag such as `v0.2.2` that matches the version in `frontend/package.json` at the tagged commit. The Windows workflow publishes the executable and its SHA-256 checksum after signing approval, signature verification, and a smoke test.
+Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. To publish a signed release after v0.2.2, configure signing and push a stable version tag that matches `frontend/package.json` at the tagged commit. The Windows workflow publishes the executable and its SHA-256 checksum after signing approval, signature verification, and a smoke test.
 
 ## Code signing policy
 
-The v0.2.1 executable is unsigned. The GitHub release workflow is ready for a SignPath account and verifies the signature and timestamp before publishing a new executable. Releases signed through the Foundation program would credit [SignPath.io](https://about.signpath.io/) and [SignPath Foundation](https://signpath.org/).
+Windows releases through v0.2.2 are unsigned. The GitHub release workflow requires a verified signature and timestamp for future releases. Releases signed through the Foundation program would credit [SignPath.io](https://about.signpath.io/) and [SignPath Foundation](https://signpath.org/).
 
 The repository maintainer, [Shanmukh](https://github.com/vutikurishanmukha9), is responsible for commits, reviews, and approving release signing requests. The desktop app processes scans locally and network transfer of reports depends on what the user does with exported files. See the [desktop privacy policy](shared/docs/desktop-privacy.md) and the [SignPath setup guide](shared/docs/signpath.md).
 

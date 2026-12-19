@@ -57,6 +57,9 @@ jobs:
               $versionInfo.FileVersion -cne "$version.0") {
             throw 'The standalone executable metadata does not match the SignPath artifact configuration.'
           }
+          if ($env:GITHUB_REF_NAME -ceq 'v0.2.2' -and (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') {
+            throw 'The v0.2.2 release asset must be the unsigned executable.'
+          }
           ./scripts/Test-WindowsDesktop.ps1 -Executable $exe
           "version=$version" >> $env:GITHUB_OUTPUT
           "product-version=$($versionInfo.ProductVersion)" >> $env:GITHUB_OUTPUT
@@ -71,7 +74,7 @@ jobs:
           overwrite: true
 
   sign:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name != 'v0.2.2'
     needs: build
     runs-on: windows-latest
     permissions:
@@ -118,27 +121,47 @@ jobs:
           overwrite: true
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: sign
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success' &&
+      ((github.ref_name == 'v0.2.2' && needs.sign.result == 'skipped') ||
+      (github.ref_name != 'v0.2.2' && needs.sign.result == 'success'))
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows-release
+          name: ${{ github.ref_name == 'v0.2.2' && 'windocean-unsigned' || 'windows-release' }}
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum --check Windocean.exe.sha256
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Windocean Clean $GITHUB_REF_NAME" \
-            --notes-file - \
-            'Windocean.exe' \
-            'Windocean.exe.sha256#SHA-256 checksum' <<'NOTES'
+          if [[ "$GITHUB_REF_NAME" == 'v0.2.2' ]]; then
+            sha256sum Windocean.exe > Windocean.exe.sha256
+            cat > release-notes.md <<'UNSIGNED_NOTES'
+          Download **Windocean.exe** and double-click it on Windows 11 x64. The standalone app includes the .NET runtime and is free under the MIT License.
+
+          **Windows SmartScreen** may show a warning because this executable is unsigned. Use the SHA-256 checksum below to verify your download.
+
+          ### What's changed
+
+          - Improved file search, treemap navigation, and storage change details.
+          - Fixed recovery history so unexpected errors leave a clear result in the timeline.
+          - Fixed several keyboard shortcuts and improved compatibility with alternate profile paths.
+          UNSIGNED_NOTES
+          else
+            cat > release-notes.md <<'SIGNED_NOTES'
           Download and double-click **Windocean.exe** on Windows 11 x64. The standalone app includes the .NET runtime.
 
           Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See the [code signing policy](https://github.com/vutikurishanmukha9/WindOcean#code-signing-policy).
-          NOTES
+          SIGNED_NOTES
+          fi
+          sha256sum --check Windocean.exe.sha256
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Windocean Clean $GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            'Windocean.exe' \
+            'Windocean.exe.sha256#SHA-256 checksum'
