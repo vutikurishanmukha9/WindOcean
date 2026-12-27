@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="frontend/public/apple-touch-icon.png" alt="Windocean Clean app icon" width="84" height="84">
+  <img src="frontend/public/apple-touch-icon.png" alt="WindOcean Clean app icon" width="84" height="84">
 </p>
 
-# Windocean Clean
+# WindOcean Clean
 
-Windocean Clean is a native, offline storage analyzer. It measures accessible files, explains which applications own the allocation, and compares repeated scans of the same drive or folder. The desktop apps keep metadata in local SQLite indexes and scan with the current user's permissions.
+WindOcean Clean is a native, offline storage analyzer. It measures accessible files, explains which applications own the allocation, and compares repeated scans of the same drive or folder. The desktop apps keep scan metadata on your device and scan with the current user's permissions.
 
-## Download for Windows
+## Microsoft Store
 
-**[Download Windocean Clean v0.2.3 for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/latest/download/Windocean.exe)** · [Release notes and checksums](https://github.com/vutikurishanmukha9/WindOcean/releases/tag/v0.2.3)
+**[Get WindOcean Clean from the Microsoft Store](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-us&gl=US)** · [India Store listing](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-in&gl=IN)
 
-Download and double-click **Windocean.exe** to open the app. The single executable includes the .NET runtime and is free to use under the [MIT License](LICENSE). No GitHub account, installer, or developer tools are required. Windows may show a SmartScreen prompt. See the [code signing policy](#code-signing-policy) for the status of signed releases.
+The Microsoft Store edition is free for Windows 11 x64 and published by **Six Faces**. Open the Store listing and select **Get** or **Download**.
 
 ## Windows
 
@@ -26,9 +26,9 @@ Open **What changed** after a comparable scan to see changes by application, fol
 
 Open **Recovery**, choose Docker build cache or NuGet HTTP cache, and select **Preview**. Review the items and approve removal to run the action. WindOcean measures the cache and Windows free space again and saves both results in the **Timeline**. Docker recovery uses the local Docker Desktop Linux engine and supports up to 200 private, unused build-cache records per preview. Docker's cache measurement is inside its Linux engine. WindOcean displays the observed Windows drive change separately. NuGet recovery uses the standard local HTTP cache.
 
-Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The native app stores its index in **%LOCALAPPDATA%\Windocean Clean\storage.sqlite**. Set **WINDOCEAN_DATA_DIRECTORY** before launch to use a different folder.
+Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The Microsoft Store edition encrypts the local scan index, and Windows protects the encryption key for the current user. **Settings → Local index folder** shows the index location. The standalone Windows build uses **%LOCALAPPDATA%\Windocean Clean\storage.sqlite** by default. Set **WINDOCEAN_DATA_DIRECTORY** before launching that build to use a different folder.
 
-The Windows app checks GitHub for a newer stable release at startup and shows a dismissible notice when one is available. **View update** opens the official release page. In **Settings**, you can turn off startup checks or select **Check for updates** at any time.
+The Microsoft Store manages updates for the Store edition. The standalone Windows build checks GitHub for a newer stable release at startup and shows a dismissible notice when one is available. **View update** opens the official release page. In **Settings**, you can turn off startup checks or select **Check for updates** at any time.
 
 ~~~powershell
 dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
@@ -44,7 +44,7 @@ Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone execut
 
 ## Code signing policy
 
-Windows releases through v0.2.3 are unsigned. The GitHub release workflow requires a verified signature and timestamp for future releases. Releases signed through the Foundation program would credit [SignPath.io](https://about.signpath.io/) and [SignPath Foundation](https://signpath.org/).
+Microsoft signs packages distributed through the Microsoft Store. Standalone Windows releases on GitHub through v0.2.3 are unsigned. The GitHub release workflow requires a verified signature and timestamp for future releases. Releases signed through the Foundation program would credit [SignPath.io](https://about.signpath.io/) and [SignPath Foundation](https://signpath.org/).
 
 The repository maintainer, [Shanmukh](https://github.com/vutikurishanmukha9), is responsible for commits, reviews, and approving release signing requests. The desktop app processes scans locally and network transfer of reports depends on what the user does with exported files. See the [desktop privacy policy](shared/docs/desktop-privacy.md) and the [SignPath setup guide](shared/docs/signpath.md).
 
@@ -93,4 +93,4 @@ Scanning is read-only. Windows recovery requires a separate preview and confirma
 
 ## License
 
-Windocean Clean is released under the [MIT License](LICENSE). The demo includes [separate font licenses](frontend/public/licenses/).
+WindOcean Clean is released under the [MIT License](LICENSE). The demo includes [separate font licenses](frontend/public/licenses/).
