@@ -23,6 +23,13 @@ $compiler = if ($InnoCompiler) {
 if ($RequireSigned -and !$compiler) {
     throw 'A signed download release requires Inno Setup.'
 }
+$timestamp = $null
+if ($CertificateThumbprint -and (
+    $CertificateThumbprint -notmatch '^[0-9a-fA-F]{40}$' -or
+    ![Uri]::TryCreate($TimestampUrl, [UriKind]::Absolute, [ref]$timestamp) -or
+    $timestamp.Scheme -ne 'https' -or !$timestamp.Host -or $timestamp.UserInfo)) {
+    throw 'Provide a SHA-1 certificate thumbprint and an HTTPS RFC 3161 timestamp URL.'
+}
 if ($compiler -and $CertificateThumbprint) {
     $SignTool = (Get-Command $SignTool -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     if ([IO.Path]::GetExtension($SignTool) -ine '.exe') { throw 'Use a SignTool executable to sign the installer.' }
@@ -95,8 +102,13 @@ try {
     Write-Output "Download site: $(Join-Path $frontend 'dist')"
 }
 finally {
-    $resolvedStaging = (Resolve-Path -LiteralPath $staging).Path
-    if ((Split-Path -Parent $resolvedStaging) -eq $artifacts -and (Split-Path -Leaf $resolvedStaging) -like 'download-build-*') {
-        Remove-Item -LiteralPath $resolvedStaging -Recurse -Force
+    if (Test-Path -LiteralPath $staging -PathType Container) {
+        try {
+            $item = Get-Item -LiteralPath $staging -Force
+            if ($item.Parent.FullName -eq $artifacts -and $item.Name -cmatch '^download-build-[0-9a-f]{32}$' -and
+                !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force
+            }
+        } catch { Write-Warning "Could not remove download staging: $($_.Exception.Message)" }
     }
 }

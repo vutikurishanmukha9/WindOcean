@@ -17,13 +17,16 @@ public struct StorageIndex: Sendable {
         """
 
     public init(folder: URL) throws {
-        self.folder = folder.standardizedFileURL
-        filename = self.folder.appendingPathComponent("storage.sqlite")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+        let directory = folder.standardizedFileURL
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
+        guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw StorageFailure("The storage index directory cannot be a symbolic link.")
+        }
+        self.folder = directory.resolvingSymlinksInPath()
+        filename = self.folder.appendingPathComponent("storage.sqlite")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.folder.path)
         let db = try Database(filename)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: filename.path)
         let autoVacuum = try db.read("PRAGMA auto_vacuum") { $0.number(0) }.first
         if autoVacuum != 2 {
             let schemaVersion = try db.read("PRAGMA user_version") { $0.number(0) }.first ?? 0
@@ -61,6 +64,7 @@ public struct StorageIndex: Sendable {
             try db.script("ALTER TABLE scans ADD COLUMN caseSensitive INTEGER;")
         }
         try db.script("PRAGMA user_version = 2; COMMIT;")
+        try db.protectFiles()
     }
 
     public func scan(_ scope: ScanScope, keep: Int64 = 30,
@@ -187,11 +191,11 @@ public struct StorageIndex: Sendable {
         }
         return try db.read("""
             SELECT \(Self.entryColumns) FROM entries WHERE scanID = ? AND directory = 0 AND \(condition) AND allocated >= ?
-              AND (?3 = '' OR instr(lower(path), lower(?3)) > 0)
-              AND (?4 = '' OR lower(substr(name, -length(?4))) = lower(?4))
-              AND (?5 = '' OR instr(lower(owner), lower(?5)) > 0)
+              AND (?3 = '' OR instr(fold_search(path), fold_search(?3)) > 0)
+              AND (?4 = '' OR substr(fold_search(name), -length(fold_search(?4))) = fold_search(?4))
+              AND (?5 = '' OR instr(fold_search(owner), fold_search(?5)) > 0)
               AND (?6 = '' OR CASE WHEN ?10 THEN path = ?6 OR instr(path, ?7) = 1
-                ELSE path = ?6 COLLATE NOCASE OR substr(path, 1, length(?7)) = ?7 COLLATE NOCASE END)
+                ELSE fold_search(path) = fold_search(?6) OR instr(fold_search(path), fold_search(?7)) = 1 END)
               AND (?8 IS NULL OR modified < ?8)
             ORDER BY allocated DESC, path LIMIT 201 OFFSET ?9
             """, [.text(scan), .number(query.minimum), .text(query.text), .text(suffix.isEmpty ? "" : "." + suffix),
@@ -285,23 +289,39 @@ public struct StorageIndex: Sendable {
         guard reason == nil else { return }
         try db.write("""
             CREATE TEMP TABLE compared AS
-            WITH items AS (
-              SELECT *, row_number() OVER (PARTITION BY scanID, identity ORDER BY path) AS representative,
-                sum(allocated) OVER (PARTITION BY scanID, identity) AS bytes
-              FROM entries WHERE scanID IN (?1, ?2) AND directory = 0 AND hardlinked = 1
+            WITH aliases AS (
+              SELECT e.*, EXISTS (
+                SELECT 1 FROM entries peer WHERE peer.scanID = CASE WHEN e.scanID = ?1 THEN ?2 ELSE ?1 END
+                  AND peer.path = e.path AND peer.identity = e.identity AND peer.directory = 0
+              ) AS sharedPath
+              FROM entries e WHERE e.scanID IN (?1, ?2) AND e.directory = 0 AND e.hardlinked = 1
+            ), items AS (
+              SELECT *, row_number() OVER (PARTITION BY scanID, identity ORDER BY sharedPath DESC, path) AS representative,
+                sum(allocated) OVER (PARTITION BY scanID, identity) AS bytes,
+                count(*) OVER (PARTITION BY scanID, identity) AS links,
+                sum(sharedPath) OVER (PARTITION BY scanID, identity) AS sharedPaths
+              FROM aliases
             )
-            SELECT scanID, path, identity, logical, allocated, owner FROM entries
+            SELECT scanID, path, identity, logical, allocated, owner, 1 AS links, 0 AS sharedPaths FROM entries
             WHERE scanID IN (?1, ?2) AND directory = 0 AND hardlinked = 0
             UNION ALL
-            SELECT scanID, path, identity, logical, bytes, 'Shared' FROM items WHERE representative = 1
+            SELECT scanID, path, identity, logical, bytes, 'Shared', links, sharedPaths FROM items WHERE representative = 1
             """, [.text(current.id), .text(previous.id)])
         try db.script("CREATE INDEX temp.compared_identity ON compared(scanID, identity);")
         try db.write("""
             CREATE TEMP TABLE differences AS
-            SELECT CASE WHEN o.path IS NULL THEN 'Added' WHEN o.path <> n.path THEN 'Renamed' ELSE 'Resized' END AS kind,
-              o.path AS previousPath, n.path AS currentPath, n.allocated - coalesce(o.allocated, 0) AS allocated, n.owner AS owner
-            FROM compared n LEFT JOIN compared o ON o.scanID = ?2 AND o.identity = n.identity
-            WHERE n.scanID = ?1 AND (o.path IS NULL OR o.path <> n.path OR o.allocated <> n.allocated OR o.logical <> n.logical)
+            WITH pairs AS (
+              SELECT o.path AS previousPath, n.path AS currentPath,
+                n.allocated - coalesce(o.allocated, 0) AS allocated, n.owner,
+                o.logical <> n.logical AS logicalChanged,
+                max(o.links, n.links) > 1 AND max(o.links, n.links) > max(o.sharedPaths, n.sharedPaths) AS linksChanged
+              FROM compared n LEFT JOIN compared o ON o.scanID = ?2 AND o.identity = n.identity
+              WHERE n.scanID = ?1
+            )
+            SELECT CASE WHEN previousPath IS NULL THEN 'Added' WHEN linksChanged THEN 'Links changed'
+              WHEN previousPath <> currentPath THEN 'Renamed' ELSE 'Resized' END AS kind,
+              previousPath, currentPath, allocated, owner
+            FROM pairs WHERE previousPath IS NULL OR linksChanged OR previousPath <> currentPath OR allocated <> 0 OR logicalChanged
             UNION ALL
             SELECT 'Removed', o.path, NULL, -o.allocated, o.owner FROM compared o
             WHERE o.scanID = ?2 AND NOT EXISTS (SELECT 1 FROM compared n WHERE n.scanID = ?1 AND n.identity = o.identity)

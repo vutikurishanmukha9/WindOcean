@@ -13,11 +13,23 @@ export type WindowsRelease = {
   packages: WindowsPackage[]
 }
 
+export function downloadName(file: WindowsPackage) {
+  return new URL(file.href, window.location.href).origin === window.location.origin ? file.name : undefined
+}
+
 export async function loadWindowsRelease(signal: AbortSignal): Promise<WindowsRelease | null> {
-  const directory = import.meta.env.DEV ? '/dist/downloads/' : '/downloads/'
-  const response = await fetch(`${directory}release.json`, { signal })
-  if (!response.ok) return null
-  const manifest = await response.json()
+  const base = new URL(import.meta.env.BASE_URL, window.location.href)
+  const configured = import.meta.env.DEV ? import.meta.env.VITE_DOWNLOADS_BASE : undefined
+  const directory = new URL(configured ? `${configured.replace(/\/+$/, '')}/` : 'downloads/', base)
+  if (directory.protocol !== 'https:' && directory.protocol !== 'http:') return null
+  const response = await fetch(new URL('release.json', directory), { signal })
+  const contentType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (!response.ok || (contentType !== 'application/json' && !contentType?.endsWith('+json'))) return null
+  let manifest
+  try { manifest = await response.json() } catch (error) {
+    if (signal.aborted) throw error
+    return null
+  }
   if (typeof manifest?.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version) ||
       !Array.isArray(manifest.packages)) return null
 
@@ -30,7 +42,7 @@ export async function loadWindowsRelease(signal: AbortSignal): Promise<WindowsRe
     if (typeof file.fileName !== 'string' || !/^[\w-][\w.-]*$/.test(file.fileName) ||
         file.fileName.includes('..') || !file.fileName.endsWith(extension)) continue
     if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0 || typeof file.sha256 !== 'string' || !/^[\da-f]{64}$/i.test(file.sha256)) continue
-    packages.push({ kind: file.kind, name: file.fileName, href: `${directory}${encodeURIComponent(file.fileName)}`, bytes: file.bytes, sha256: file.sha256 })
+    packages.push({ kind: file.kind, name: file.fileName, href: new URL(encodeURIComponent(file.fileName), directory).href, bytes: file.bytes, sha256: file.sha256 })
     seen.add(file.kind)
   }
 

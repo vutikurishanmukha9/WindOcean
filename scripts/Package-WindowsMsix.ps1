@@ -68,7 +68,13 @@ try {
     Get-FileHash -LiteralPath $packagePath -Algorithm SHA256
 }
 finally {
-    if ($stage.Parent.FullName -eq $output.FullName -and $stage.Name -cmatch '^stage-[0-9a-f]{32}$') {
-        Remove-Item -LiteralPath $stage.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $stage.FullName -PathType Container) {
+        try {
+            $item = Get-Item -LiteralPath $stage.FullName -Force
+            if ($item.Parent.FullName -eq $output.FullName -and $item.Name -cmatch '^stage-[0-9a-f]{32}$' -and
+                !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force
+            }
+        } catch { Write-Warning "Could not remove MSIX staging: $($_.Exception.Message)" }
     }
 }

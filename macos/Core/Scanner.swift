@@ -41,21 +41,21 @@ public enum MacStorage {
 
     static func walk(_ scope: ScanScope, excluding excluded: URL, countHardLink: (String) throws -> Bool,
         append: (IndexedEntry) throws -> Void, report: @Sendable (ScanProgress) -> Void) throws -> ScanCoverage {
-        let source = scope.scannedURL.path
-        let sourcePrefix = source == "/" ? "/" : source + "/"
-        let displayPrefix = scope.root.path == "/" ? "/" : scope.root.path + "/"
-        let excludedPath = excluded.resolvingSymlinksInPath().path
+        let sourceURL = scope.scannedURL.standardizedFileURL.resolvingSymlinksInPath()
+        let source = sourceURL.path
+        let sourceComponents = sourceURL.pathComponents
+        let excludedPath = excluded.standardizedFileURL.resolvingSymlinksInPath().path
         let ownership = AppInventory()
         let coverage = ScanCoverage()
         let rootInfo = try metadata(source)
         let owner = ownership.owner(scope.root.path)
-        var frames = [Folder(path: scope.root.path, parent: "", name: scope.root.lastPathComponent,
+        var frames = [Folder(path: scope.root.path, physical: source, parent: "", name: scope.root.lastPathComponent,
             hidden: false, system: false, owner: owner)]
         var lastProgress = ContinuousClock.now
         let hiddenResources: [URLResourceKey] = [.isHiddenKey]
-        let enumeration = FileManager.default.enumerator(at: scope.scannedURL, includingPropertiesForKeys: hiddenResources,
+        let enumeration = FileManager.default.enumerator(at: sourceURL, includingPropertiesForKeys: hiddenResources,
             options: [], errorHandler: { url, error in
-                let path = displayPath(url.standardizedFileURL.path)
+                 let path = displayPath(url)
                 coverage.issue(path, error.localizedDescription)
                 if path == scope.root.path {
                     coverage.rootFailed = true
@@ -66,17 +66,16 @@ public enum MacStorage {
         guard let enumeration else { throw StorageFailure("The selected folder is unreadable.") }
         while let url = enumeration.nextObject() as? URL {
             try Task.checkCancellation()
-            let physical = url.path
-            guard physical.hasPrefix(sourcePrefix) else {
-                throw StorageFailure("The folder hierarchy changed during the scan.")
-            }
-            let parentPath = displayPath(url.deletingLastPathComponent().path)
-            while frames.count > 1 && frames.last?.path != parentPath { try finishFolder() }
-            guard let parent = frames.last, parent.path == parentPath else {
+            let level = enumeration.level
+            while frames.count > max(1, level) { try finishFolder() }
+            let parentURL = url.deletingLastPathComponent().standardizedFileURL
+            guard level == frames.count, let parent = frames.last,
+                  parent.physical == parentURL.path || parent.physical == parentURL.resolvingSymlinksInPath().path else {
                 throw StorageFailure("The folder hierarchy changed during the scan.")
             }
             let name = url.lastPathComponent
-            let path = displayPath(physical)
+            let physical = child(parent.physical, name)
+            let path = child(parent.path, name)
             let info: stat
             do { info = try metadata(physical) }
             catch {
@@ -100,7 +99,8 @@ public enum MacStorage {
             let system = parent.system || path == "/System" || info.st_flags & UInt32(SF_RESTRICTED) != 0
             if isDirectory(info) {
                 let match = ownership.exact(path) ?? parent.owner ?? ownership.developer(name)
-                frames.append(Folder(path: path, parent: parent.path, name: name, hidden: hidden, system: system, owner: match))
+                frames.append(Folder(path: path, physical: physical, parent: parent.path, name: name,
+                    hidden: hidden, system: system, owner: match))
             } else if (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) {
                 let identity = "\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
                 let hardlinked = info.st_nlink > 1
@@ -131,9 +131,14 @@ public enum MacStorage {
         while !frames.isEmpty { try finishFolder() }
         return coverage
 
-        func displayPath(_ path: String) -> String {
-            if path == source { return scope.root.path }
-            return path.hasPrefix(sourcePrefix) ? displayPrefix + path.dropFirst(sourcePrefix.count) : path
+        func child(_ parent: String, _ name: String) -> String {
+            (parent == "/" ? parent : parent + "/") + name
+        }
+
+        func displayPath(_ url: URL) -> String {
+            let components = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+            guard components.starts(with: sourceComponents) else { return url.path }
+            return components.dropFirst(sourceComponents.count).reduce(scope.root.path, child)
         }
 
         func finishFolder() throws {
@@ -167,6 +172,7 @@ public enum MacStorage {
 
     private struct Folder {
         let path: String
+        let physical: String
         let parent: String
         let name: String
         let hidden: Bool
@@ -186,7 +192,7 @@ final class ScanCoverage {
     var skipped: Int64 = 0
     var issues: [ScanIssue] = []
     private var skipDigest = [UInt8](repeating: 0, count: 32)
-    var signature: String { "\(skipped):" + skipDigest.map { String(format: "%02x", $0) }.joined() }
+    var signature: String { "v2:\(skipped):" + skipDigest.map { String(format: "%02x", $0) }.joined() }
 
     func issue(_ path: String, _ reason: String) {
         unreadable += 1
@@ -201,8 +207,12 @@ final class ScanCoverage {
     }
 
     private func remember(_ path: String, _ reason: String) {
-        for (index, byte) in SHA256.hash(data: Data((path + "\0" + reason).utf8)).enumerated() {
-            skipDigest[index] ^= byte
+        let digest = Array(SHA256.hash(data: Data((path + "\0" + reason).utf8)))
+        var carry = 0
+        for index in skipDigest.indices.reversed() {
+            let sum = Int(skipDigest[index]) + Int(digest[index]) + carry
+            skipDigest[index] = UInt8(truncatingIfNeeded: sum)
+            carry = sum >> 8
         }
     }
 }
@@ -229,7 +239,7 @@ private struct AppInventory {
             let bundles = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             for app in bundles where app.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
                 guard let info = try? MacStorage.metadata(app.path),
-                    (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR), info.st_flags & 0x40000000 == 0,
+                    (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR), info.st_flags & UInt32(SF_DATALESS) == 0,
                     let bundleID = Bundle(url: app)?.bundleIdentifier,
                     !bundleID.isEmpty, bundleID != ".", bundleID != "..",
                     !bundleID.contains("/"), !bundleID.contains("\\"),

@@ -25,6 +25,7 @@ public partial class Dashboard : Window
     private readonly ScanStore store;
     private ScanScope? scope;
     private ScanStatus? displayedScan;
+    private IReadOnlyList<ScanIssue> displayedIssues = [];
     private bool displayedScanHasFileIndex;
     private CancellationTokenSource? cancellation;
     private Task? activeScan;
@@ -33,6 +34,9 @@ public partial class Dashboard : Window
     private CancellationTokenSource? fileActionCancellation;
     private Task? activeHistoryDeletion;
     private Task? activeExport;
+    private readonly HashSet<Task> automaticComparisons = [];
+    private Task? activeSnapshotComparison;
+    private Task? activeSnapshotMaintenance;
     private string? lastReportPath;
     private bool HasActiveOperation => activeScan is not null || activeRecovery is not null ||
         activeFileAction is not null || activeHistoryDeletion is not null || activeExport is not null || activeRecycleRestore is not null;
@@ -66,6 +70,7 @@ public partial class Dashboard : Window
     private bool selectingScope;
     private bool refreshAfterScan;
     private bool closing;
+    private bool awaitingShutdown;
     private readonly DispatcherTimer driveRefresh = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer snapshotMaintenance = new() { Interval = TimeSpan.FromSeconds(3) };
     private CancellationTokenSource? snapshotMaintenanceCancellation;
@@ -82,11 +87,9 @@ public partial class Dashboard : Window
         ApplyControlTheme(-1);
         InitializeComponent();
         LoadUpdateSettings();
-        driveRefresh.Tick += async (_, _) =>
-        {
-            driveRefresh.Stop();
-            await RefreshDrives();
-        };
+        Drives.IsEnabled = FolderPicker.IsEnabled = OtherDrives.IsEnabled = RunScan.IsEnabled = false;
+        Navigation.IsEnabled = ExportReport.IsEnabled = false;
+        driveRefresh.Tick += RefreshDrivesOnTick;
         snapshotMaintenance.Tick += MaintainSnapshotHistory;
         ApplyTheme();
     }
@@ -101,7 +104,11 @@ public partial class Dashboard : Window
     protected override void OnClosed(EventArgs e)
     {
         driveRefresh.Stop();
+        driveRefresh.Tick -= RefreshDrivesOnTick;
+        PauseSnapshotMaintenance();
+        snapshotMaintenance.Tick -= MaintainSnapshotHistory;
         windowSource?.RemoveHook(OnWindowMessage);
+        windowSource = null;
         base.OnClosed(e);
     }
 
@@ -122,12 +129,13 @@ public partial class Dashboard : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        ready = true;
+        Loaded -= OnLoaded;
         IndexFolder.Text = session.DataDirectory;
         Retention.ItemsSource = new[] { 5, 15, 30 };
         try
         {
             var settings = await Task.Run(() => (store.SnapshotRetention(), store.DisplayUnits()));
+            if (closing) return;
             Retention.SelectedItem = settings.Item1;
             ApplyStorageUnits(settings.Item2);
             UnitsPicker.SelectedIndex = (int)settings.Item2;
@@ -140,7 +148,10 @@ public partial class Dashboard : Window
         try { ProjectFolders.ItemsSource = await Task.Run(store.ProjectFolders); }
         catch (Exception ex) { Status.Text = ex.Message; }
         await RefreshDrives();
-        ScheduleSnapshotMaintenance();
+        if (closing) return;
+        ready = true;
+        Navigation.IsEnabled = true;
+        SetScanning(false);
     }
 
     private async void RetentionChanged(object sender, SelectionChangedEventArgs e)
@@ -253,6 +264,12 @@ public partial class Dashboard : Window
         }
     }
 
+    private async void RefreshDrivesOnTick(object? sender, EventArgs e)
+    {
+        driveRefresh.Stop();
+        if (ready) await RefreshDrives();
+    }
+
     private void SchedulePendingDriveRefresh()
     {
         if (!refreshAfterScan || HasActiveOperation || closing) return;
@@ -273,6 +290,7 @@ public partial class Dashboard : Window
 
     private async void ChooseFolder(object sender, RoutedEventArgs e)
     {
+        if (!ready || closing) return;
         var dialog = new OpenFolderDialog { Title = "Choose a folder to scan", InitialDirectory = scope?.Root };
         if (dialog.ShowDialog(this) == true) await SelectScope(dialog.FolderName);
     }
@@ -371,8 +389,8 @@ public partial class Dashboard : Window
                 $"Attribution rules {capacity?.RuleVersion ?? "unavailable for this scan"}.";
         Categories.ItemsSource = result.overview.Categories;
         TopApps.ItemsSource = result.overview.Applications.Where(app => app.Files > 0);
-        Issues.ItemsSource = result.overview.Issues;
-        if (CoverageTab.IsSelected) _ = LoadCoverageDetails();
+        displayedIssues = result.overview.Issues;
+        Issues.ItemsSource = displayedIssues;
         CloudRows.ItemsSource = result.clouds;
         CloudCoverage.Visibility = result.clouds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var unmeasured = result.clouds.Sum(item => item.UnmeasuredFiles);
@@ -382,7 +400,7 @@ public partial class Dashboard : Window
             1 => "Local allocation is unknown for 1 cloud file. The totals include measured bytes.",
             _ => $"Local allocation is unknown for {unmeasured:N0} cloud files. The totals include measured bytes."
         };
-        ExportReport.IsEnabled = displayedScanHasFileIndex && cancellation is null && !HasActiveOperation;
+        ExportReport.IsEnabled = ready && !closing && displayedScanHasFileIndex && cancellation is null && !HasActiveOperation;
         if (refreshNavigation)
         {
             ++mapRevision;
@@ -396,7 +414,7 @@ public partial class Dashboard : Window
             refreshNavigation ? LoadApplications() : Task.CompletedTask,
             LoadInvestigation(revision, result.overview.Applications, result.map?.Entries ?? [], current is null ? null : used,
                 capacity?.WholeVolume == true && scan is not null && used >= scan.AllocatedBytes ? used - scan.AllocatedBytes : null),
-            LoadRecoveryHistory());
+            LoadRecoveryHistory(), CoverageTab.IsSelected ? LoadCoverageDetails(scan, displayedIssues) : Task.CompletedTask);
         if (revision != scopeLoadRevision) return;
         if (recoveryScope != scope?.Root)
         {
@@ -410,7 +428,7 @@ public partial class Dashboard : Window
 
     private async void Scan(object sender, RoutedEventArgs e)
     {
-        if (scope is not { } selected || HasActiveOperation || selectingScope) return;
+        if (!ready || closing || scope is not { } selected || HasActiveOperation || selectingScope) return;
         automaticComparison?.Cancel();
         using var source = new CancellationTokenSource();
         string? savedId = null;
@@ -429,7 +447,13 @@ public partial class Dashboard : Window
             SchedulePendingDriveRefresh();
         }
 
-        if (savedId is not null && !closing) _ = ShowAutomaticComparison(savedId);
+        if (savedId is not null && !closing)
+        {
+            var comparison = ShowAutomaticComparison(savedId);
+            automaticComparisons.Add(comparison);
+            try { await comparison; }
+            finally { automaticComparisons.Remove(comparison); }
+        }
 
         async Task RunAsync()
         {
@@ -506,13 +530,14 @@ public partial class Dashboard : Window
         var busy = running || HasActiveOperation;
         if (busy) PauseSnapshotMaintenance();
         else ScheduleSnapshotMaintenance();
-        Drives.IsEnabled = FolderPicker.IsEnabled = OtherDrives.IsEnabled = !busy;
-        RunScan.IsEnabled = !busy && !selectingScope && scope is not null;
+        var canInteract = ready && !closing && !busy;
+        Drives.IsEnabled = FolderPicker.IsEnabled = OtherDrives.IsEnabled = canInteract;
+        RunScan.IsEnabled = canInteract && !selectingScope && scope is not null;
         var canSkipComparison = !busy && automaticComparison is { IsCancellationRequested: false };
         var canCancelFiles = fileActionCancellation is { IsCancellationRequested: false };
         CancelScan.IsEnabled = running || canSkipComparison || canCancelFiles;
         CancelScan.Content = canSkipComparison ? "Skip _comparison" : canCancelFiles ? "Cancel _remaining" : "_Cancel";
-        ExportReport.IsEnabled = !busy && displayedScanHasFileIndex;
+        ExportReport.IsEnabled = canInteract && displayedScanHasFileIndex;
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         UpdateRecoveryControls();
         UpdateRecycleControl();
@@ -537,7 +562,7 @@ public partial class Dashboard : Window
     {
         snapshotMaintenance.Stop();
         if (closing) return;
-        if (HasActiveOperation || selectingScope || automaticComparison is not null || snapshotComparisonCancellation is not null ||
+        if (HasActiveOperation || selectingScope || automaticComparisons.Count != 0 || snapshotComparisonCancellation is not null ||
             snapshotMaintenanceCancellation is not null)
         {
             ScheduleSnapshotMaintenance();
@@ -548,11 +573,16 @@ public partial class Dashboard : Window
         snapshotMaintenanceCancellation = source;
         try
         {
-            await Task.Run(() => store.MaintainSnapshotHistoryAsync(source.Token));
+            activeSnapshotMaintenance = Task.Run(() => store.MaintainSnapshotHistoryAsync(source.Token));
+            await activeSnapshotMaintenance;
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
         catch (Exception ex) { Trace.TraceWarning("Could not tidy snapshot history while idle: {0}", ex); }
-        finally { snapshotMaintenanceCancellation = null; }
+        finally
+        {
+            activeSnapshotMaintenance = null;
+            snapshotMaintenanceCancellation = null;
+        }
     }
 
     private void Cancel(object sender, RoutedEventArgs e)
@@ -577,33 +607,38 @@ public partial class Dashboard : Window
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (closing)
+        {
+            e.Cancel = awaitingShutdown;
+            return;
+        }
+        closing = true;
         PauseSnapshotMaintenance();
         automaticComparison?.Cancel();
         snapshotComparisonCancellation?.Cancel();
-        if ((activeScan ?? activeRecovery ?? activeFileAction ?? activeHistoryDeletion ?? activeExport ?? activeRecycleRestore)
-            is not { IsCompleted: false } task)
-        {
-            closing = true;
-            return;
-        }
+        Task?[] operations = [activeScan, activeRecovery, activeFileAction, activeHistoryDeletion, activeExport,
+            activeRecycleRestore, activeSnapshotComparison, activeSnapshotMaintenance];
+        var pending = operations.OfType<Task>().Concat(automaticComparisons).Where(task => !task.IsCompleted).ToArray();
+        if (pending.Length == 0) return;
         e.Cancel = true;
-        if (closing) return;
-        closing = true;
+        awaitingShutdown = true;
         cancellation?.Cancel();
         recoveryCancellation?.Cancel();
         fileActionCancellation?.Cancel();
-        try { await task; }
+        try { await Task.WhenAll(pending); }
         catch (Exception) { }
+        awaitingShutdown = false;
         Close();
     }
 
     private async void Export(object sender, RoutedEventArgs e)
     {
-        if (scope is not { } selected || !displayedScanHasFileIndex || selectingScope || HasActiveOperation || closing) return;
+        if (!ready || scope is not { } selected || !displayedScanHasFileIndex || selectingScope || HasActiveOperation || closing) return;
         try
         {
             var privacy = new ReportPrivacyDialog(this);
             if (privacy.ShowDialog() != true) return;
+            var lastFolder = Path.GetDirectoryName(lastReportPath);
             var dialog = new SaveFileDialog
             {
                 FileName = "WindOcean-storage-report",
@@ -611,8 +646,7 @@ public partial class Dashboard : Window
                 AddExtension = true,
                 DefaultExt = ".json",
                 OverwritePrompt = true,
-                InitialDirectory = lastReportPath is null ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
-                    : Path.GetDirectoryName(lastReportPath) ?? "",
+                InitialDirectory = Directory.Exists(lastFolder) ? lastFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 Title = "Save storage report"
             };
             if (dialog.ShowDialog(this) != true) return;
@@ -1083,10 +1117,14 @@ public partial class Dashboard : Window
         {
             if (verifyExists && !(directory ? Directory.Exists(path) : File.Exists(path)))
                 throw new IOException("This path is no longer available.");
+            if (!directory)
+            {
+                WindowsStorage.SelectInExplorer(path);
+                return;
+            }
             var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
                 "explorer.exe"))
             { UseShellExecute = false };
-            if (!directory) start.ArgumentList.Add("/select,");
             start.ArgumentList.Add(path);
             using var process = Process.Start(start);
         }
@@ -1155,7 +1193,8 @@ public partial class Dashboard : Window
                 var weekday = (DayOfWeek)(((int)dates.FirstDayOfWeek + column) % 7);
                 var label = new TextBlock
                 {
-                    Text = dates.GetAbbreviatedDayName(weekday), FontSize = 12,
+                    Text = dates.GetAbbreviatedDayName(weekday),
+                    FontSize = 12,
                     HorizontalAlignment = HorizontalAlignment.Center
                 };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
@@ -1400,7 +1439,9 @@ public partial class Dashboard : Window
         ComparisonNote.Text = $"Comparing {period}.";
         try
         {
-            var result = await Task.Run(() => store.CompareSnapshots(earlier.Point.Id, later.Point.Id, source.Token));
+            var comparison = Task.Run(() => store.CompareSnapshots(earlier.Point.Id, later.Point.Id, source.Token));
+            activeSnapshotComparison = comparison;
+            var result = await comparison;
             if (!closing && revision == historyRevision)
             {
                 if (source.IsCancellationRequested) ComparisonNote.Text = "Comparison cancelled.";
@@ -1418,6 +1459,7 @@ public partial class Dashboard : Window
         }
         finally
         {
+            activeSnapshotComparison = null;
             snapshotComparisonCancellation = null;
             if (!closing) UpdateSnapshotPairControls();
             ScheduleSnapshotMaintenance();
@@ -1630,12 +1672,12 @@ public partial class Dashboard : Window
 
     private void OpenCoverage(object sender, RoutedEventArgs e) => Navigation.SelectedItem = CoverageTab;
 
-    private Task LoadCoverageDetails() => Task.WhenAll(LoadSystemStorage(), LoadVirtualDisks());
+    private Task LoadCoverageDetails(ScanStatus? scan, IReadOnlyList<ScanIssue> issues) =>
+        Task.WhenAll(LoadSystemStorage(scan, issues), LoadVirtualDisks());
 
-    private async Task LoadSystemStorage()
+    private async Task LoadSystemStorage(ScanStatus? scan, IReadOnlyList<ScanIssue> issues)
     {
         var revision = ++systemStorageRevision;
-        var scan = displayedScan;
         if (scan is not null && displayedScanHasFileIndex && systemStorageScanId == scan.Id) return;
 
         systemStorageScanId = null;
@@ -1646,7 +1688,6 @@ public partial class Dashboard : Window
         {
             var locations = SystemStorage.ForScope(scan.Root);
             if (locations.Count == 0) return;
-            var issues = Issues.ItemsSource as IReadOnlyList<ScanIssue> ?? [];
             var rows = await Task.Run(() => store.ReadSystemStorage(scan, issues, locations));
             if (revision != systemStorageRevision || displayedScan?.Id != scan.Id || !displayedScanHasFileIndex || closing) return;
             SystemRows.ItemsSource = rows;
@@ -1677,16 +1718,17 @@ public partial class Dashboard : Window
     private void OpenSystemSettings(object sender, RoutedEventArgs e)
     {
         if (SystemRows.SelectedItem is not SystemStorageFinding row ||
-            SystemStorage.SettingsLink(row.Location.Settings) is not { } link) return;
-        try { using var process = Process.Start(new ProcessStartInfo(link.Uri) { UseShellExecute = true }); }
+            SystemStorage.SettingsLink(row.Location.Settings) is not { } link ||
+            !Uri.TryCreate(link.Uri, UriKind.Absolute, out var uri) || uri.Scheme != "ms-settings") return;
+        try { using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) { Status.Text = $"Could not open Windows Settings. {ex.Message}"; }
     }
 
     private async void TabChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!ReferenceEquals(e.Source, Navigation)) return;
+        if (!ready || closing || !ReferenceEquals(e.Source, Navigation)) return;
         if (TimelineTab?.IsSelected == true) DrawHistory();
-        if (CoverageTab?.IsSelected == true) await LoadCoverageDetails();
+        if (CoverageTab?.IsSelected == true) await LoadCoverageDetails(displayedScan, displayedIssues);
         if (RecycleBinTab?.IsSelected == true) await LoadRecycleBin();
     }
 

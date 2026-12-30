@@ -58,7 +58,7 @@ public partial class Dashboard
     {
         if (value is not RecycledItem item) return false;
         var query = RecycleBinSearch.Text.Trim();
-        return item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+        return item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             item.OriginalFolder?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
     }
 

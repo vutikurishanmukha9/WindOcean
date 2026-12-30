@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Windocean Storage Report",
   "type": "object",
+  "additionalProperties": false,
   "required": [
     "version", "platform", "scanId", "finishedAt", "files", "directories", "allocatedBytes",
     "unreadablePaths", "skippedPaths", "wholeVolume"
@@ -49,13 +50,41 @@
     "observedChange": { "type": ["integer", "null"] },
     "comparisonNote": { "type": ["string", "null"] }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "platform": { "const": "windows" } } },
+      "then": {
+        "properties": {
+          "applications": { "items": { "$ref": "#/$defs/windowsApplication" } },
+          "observedChange": false,
+          "comparisonNote": false
+        }
+      }
+    },
+    {
+      "if": { "properties": { "platform": { "const": "macos" } } },
+      "then": {
+        "properties": {
+          "applications": { "items": { "$ref": "#/$defs/macApplication" } },
+          "root": false,
+          "unmeasuredCloudFiles": false,
+          "cloudStorage": false,
+          "categories": false,
+          "comparison": false,
+          "changes": false,
+          "growth": false,
+          "issues": false
+        }
+      }
+    }
+  ],
   "$defs": {
     "category": {
       "type": "object", "required": ["category", "bytes"],
       "properties": { "category": { "type": "string" }, "bytes": { "type": "integer", "minimum": 0 } }
     },
     "windowsApplication": {
-      "type": "object", "required": ["id", "name", "publisher", "source", "allocatedBytes", "installationBytes", "files"],
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "publisher", "source", "allocatedBytes", "installationBytes", "files"],
       "properties": {
         "id": { "type": "string" }, "name": { "type": "string" }, "publisher": { "type": "string" },
         "source": { "type": "string" }, "allocatedBytes": { "type": "integer", "minimum": 0 },
@@ -63,7 +92,7 @@
       }
     },
     "macApplication": {
-      "type": "object", "required": ["owner", "logical", "allocated"],
+      "type": "object", "additionalProperties": false, "required": ["owner", "logical", "allocated"],
       "properties": {
         "owner": { "type": "string" }, "logical": { "type": "integer", "minimum": 0 },
         "allocated": { "type": "integer", "minimum": 0 }

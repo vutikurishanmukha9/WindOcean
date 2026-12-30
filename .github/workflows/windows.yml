@@ -35,6 +35,8 @@ jobs:
         working-directory: frontend
       - run: dotnet format whitespace backend --folder --verify-no-changes --exclude backend/Windocean/obj backend/Windocean/bin backend/Windocean.Tests/obj backend/Windocean.Tests/bin
       - run: dotnet test backend/Windocean.Tests/Windocean.Tests.csproj -c Release
+      - name: Test Microsoft Store distribution
+        run: dotnet test backend/Windocean.Tests/Windocean.Tests.csproj -c Release -p:DistributionChannel=MicrosoftStore --artifacts-path "$env:RUNNER_TEMP/windocean-store-tests"
       - run: ./scripts/Publish-Windocean.ps1
       - run: ./scripts/Test-WindowsDesktop.ps1
       - run: npm audit --audit-level=high

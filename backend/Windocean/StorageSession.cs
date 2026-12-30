@@ -16,8 +16,7 @@ internal sealed class StorageSession(string dataDirectory, bool protectIndex = f
             var result = new ScanStatus(Guid.NewGuid().ToString("N"), scope.Root, "running",
                 DateTime.UtcNow.ToString("O"), null, 0, 0, 0, 0, 0, null);
             Store.CreateScoped(result, scope);
-            var rulesDirectory = Path.Combine(AppContext.BaseDirectory, "rules");
-            var scanner = new DriveScanner(Store, Directory.Exists(rulesDirectory) ? rulesDirectory : null, DataDirectory);
+            var scanner = new DriveScanner(Store, rulesDirectory: null, DataDirectory);
             var rollup = new ScanStore.ScanRollup();
             try
             {
@@ -61,7 +60,7 @@ internal sealed class StorageSession(string dataDirectory, bool protectIndex = f
         var overview = Store.GetOverview(root, active: null);
         var scan = overview.Scan ?? throw new IOException("Complete a scan before exporting.");
         if (!Store.HasFileIndex(scan.Id)) throw new IOException("Run a fresh scan to export a full storage report.");
-        var coverage = Store.Coverage(scan.Id)!;
+        var coverage = Store.Coverage(scan.Id) ?? throw new IOException("The selected scan is no longer available. Run a fresh scan before exporting.");
         var comparison = Store.Comparison(scan.Id);
         var applications = Store.Applications(scan.Id, 250, measuredOnly: true);
         var cloudStorage = Store.CloudTotals(scan.Id);
@@ -121,7 +120,11 @@ internal sealed class StorageSession(string dataDirectory, bool protectIndex = f
             unmeasuredCloudFiles = cloudStorage.Sum(item => item.UnmeasuredFiles),
             cloudStorage = cloudStorage.Select(item => new
             {
-                item.Availability, item.Files, item.LogicalBytes, localAllocatedBytes = item.LocalBytes, item.UnmeasuredFiles
+                item.Availability,
+                item.Files,
+                item.LogicalBytes,
+                localAllocatedBytes = item.LocalBytes,
+                item.UnmeasuredFiles
             }),
             coverage.RuleVersion,
             overview.Categories,
@@ -140,7 +143,8 @@ internal sealed class StorageSession(string dataDirectory, bool protectIndex = f
     private static void SaveReportFile(string output, Action<Stream> write)
     {
         var destination = Path.GetFullPath(output);
-        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".windocean-report-{Guid.NewGuid():N}.tmp");
+        var directory = Path.GetDirectoryName(destination) ?? throw new IOException("Choose a report file inside a folder.");
+        var temporary = Path.Combine(directory, $".windocean-report-{Guid.NewGuid():N}.tmp");
         var created = false;
         try
         {

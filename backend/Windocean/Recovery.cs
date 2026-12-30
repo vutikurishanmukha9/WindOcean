@@ -138,8 +138,12 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
     internal static bool MatchesPreview(RecoveryInventory preview, RecoveryInventory current)
     {
         if (preview.Identity != current.Identity || preview.Target != current.Target) return false;
-        var byId = current.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
-        return preview.Items.All(item => byId.TryGetValue(item.Id, out var fresh) && fresh == item);
+        var byId = new Dictionary<string, RecoveryItem>(StringComparer.Ordinal);
+        foreach (var item in current.Items)
+            if (!byId.TryAdd(item.Id, item)) return false;
+
+        var reviewed = new HashSet<string>(StringComparer.Ordinal);
+        return preview.Items.All(item => reviewed.Add(item.Id) && byId.TryGetValue(item.Id, out var fresh) && fresh == item);
     }
 
     private IRecoveryProvider Provider(RecoveryTool tool) => providerOverride?.Invoke(tool) ?? (tool switch

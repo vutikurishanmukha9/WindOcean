@@ -118,7 +118,8 @@ public sealed class Attribution
                     }
                     continue;
                 }
-                foreach (var path in RuleDirectories(Environment.ExpandEnvironmentVariables(item.Path)))
+                if (ToolStorageAttribution.Expand(item.Path, environment) is not { } expanded) continue;
+                foreach (var path in RuleDirectories(expanded))
                 {
                     applications.TryAdd(rule.Id, new(rule.Id, rule.Name, rule.Publisher, "Known paths"));
                     Add(path, new(rule.Id, item.Component, "Medium", $"Known app path: {path}", 1));
@@ -161,7 +162,7 @@ public sealed class Attribution
                 var path = hasInstallLocation ? location : RegistryFileDirectory(entry.GetValue("DisplayIcon") as string, DisplayIconPath)
                     ?? RegistryFileDirectory(entry.GetValue("UninstallString") as string, UninstallExecutable);
                 if (path is null) continue;
-                applications[id] = new(id, canonical?.Name ?? display, canonical?.Publisher ?? publisher, "Windows Registry");
+                applications.TryAdd(id, new(id, canonical?.Name ?? display, canonical?.Publisher ?? publisher, "Windows Registry"));
                 Add(path, hasInstallLocation
                     ? new(id, "Installation", "High", $"Registry install path: {path} ({hive}, {view})", 2)
                     : new(id, "Installation", "Low", $"Registry file directory: {path} ({hive}, {view})", 0));

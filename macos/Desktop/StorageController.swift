@@ -69,7 +69,6 @@ final class StorageController: ObservableObject {
         do {
             let selected = try await Task.detached { try MacStorage.describe(url) }.value
             guard scopeRequest == request else { return }
-            scope = selected
             try await reload(selected, request: request)
             if scopeRequest == request {
                 status = summary == nil ? "Run a scan to see how this scope uses storage." : "Showing the latest completed scan."
@@ -100,7 +99,6 @@ final class StorageController: ObservableObject {
         do {
             let (summary, verified) = try await task.value
             scan = nil
-            scope = verified
             try await reload(verified, request: request)
             status = "Scan complete · \(summary.files.formatted()) files · \(summary.unreadable.formatted()) unreadable"
         } catch is CancellationError {
@@ -124,6 +122,7 @@ final class StorageController: ObservableObject {
                 try index.applications(current.id), try index.issues(current.id), try index.comparison(current.id))
         }.value
         guard scopeRequest == request else { return }
+        self.scope = scope
         history = data.0
         tiles = data.1.filter { $0.allocated > 0 }
         applications = data.2
@@ -215,7 +214,7 @@ final class StorageController: ObservableObject {
         guard let index, let summary else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Windocean-storage-report.json"
-        panel.message = "The exported report omits folder and file paths."
+        panel.message = "The report omits file and folder paths and includes names or identifiers of applications attributed to indexed storage."
         if panel.runModal() == .OK, let url = panel.url {
             Task {
                 do {

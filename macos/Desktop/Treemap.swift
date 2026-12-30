@@ -46,12 +46,14 @@ struct Treemap: View {
         if remaining > 0 { items.append((nil, remaining)) }
         items.sort { $0.1 > $1.1 }
         guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0, !items.isEmpty else { return [] }
-        return split(0..<items.count, rect)
-
-        func split(_ range: Range<Int>, _ bounds: CGRect) -> [Tile] {
+        var pending = [(0..<items.count, rect)]
+        var tiles: [Tile] = []
+        tiles.reserveCapacity(items.count)
+        while let (range, bounds) = pending.popLast() {
             if range.count == 1 {
                 let (entry, bytes) = items[range.lowerBound]
-                return [Tile(id: range.lowerBound, entry: entry, bytes: bytes, bounds: bounds)]
+                tiles.append(Tile(id: range.lowerBound, entry: entry, bytes: bytes, bounds: bounds))
+                continue
             }
             let total = items[range].reduce(0.0) { $0 + Double($1.1) }
             var middle = range.lowerBound
@@ -71,8 +73,10 @@ struct Treemap: View {
                 second.origin.y += first.height
                 second.size.height -= first.height
             }
-            return split(range.lowerBound..<middle, first) + split(middle..<range.upperBound, second)
+            pending.append((middle..<range.upperBound, second))
+            pending.append((range.lowerBound..<middle, first))
         }
+        return tiles
     }
 
     struct Tile: Identifiable {

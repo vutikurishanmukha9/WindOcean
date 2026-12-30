@@ -19,3 +19,8 @@ jobs:
           persist-credentials: false
       - run: swift test --package-path macos
       - run: bash scripts/Package-Mac.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windocean-macos-arm64
+          path: artifacts/macos/*.dmg
+          if-no-files-found: error

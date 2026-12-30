@@ -60,7 +60,9 @@
       { "path": "%ProgramFiles(x86)%\\Opera", "component": "Installation" },
       { "path": "%APPDATA%\\Opera Software\\Opera Stable", "component": "Profiles" },
       { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache", "component": "Cache" },
-      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Default\\Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Default\\Code Cache", "component": "Cache" }
     ]
   }
 ]

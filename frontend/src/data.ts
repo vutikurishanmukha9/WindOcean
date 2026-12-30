@@ -50,7 +50,8 @@ export function size(bytes: number, digits = 1) {
 const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 
 export function storageShare(bytes: number, total: number) {
-  const ratio = total > 0 ? bytes / total : 0
+  if (!Number.isFinite(bytes) || !Number.isFinite(total)) return '-'
+  const ratio = total > 0 ? Math.min(1, Math.max(0, bytes / total)) : 0
   if (ratio > 0 && ratio < 0.001) return `<${percentage.format(0.001)}`
   if (ratio < 1 && ratio > 0.999) return `>${percentage.format(0.999)}`
   return percentage.format(ratio)
@@ -59,7 +60,11 @@ export function storageShare(bytes: number, total: number) {
 export const usedBytes = (point: { totalBytes: number; freeBytes: number }) => Math.max(0, point.totalBytes - point.freeBytes)
 
 export function scanDate(value: string | null | undefined) {
-  return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'No scans yet'
+  if (!value) return 'No scans yet'
+  const date = new Date(value)
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+    : 'Scan date unavailable'
 }
 
 export const number = (value: number) => value.toLocaleString()

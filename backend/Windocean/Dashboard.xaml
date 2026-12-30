@@ -984,7 +984,7 @@
                                         </StackPanel>
                                     </WrapPanel>
                                     <TextBlock x:Name="FileFilterError" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,6"
-                                               AutomationProperties.LiveSetting="Polite" Text="Enter a whole number of MiB, zero or greater."/>
+                                       AutomationProperties.LiveSetting="Polite" Text="Enter a number of MiB, zero or greater."/>
                                     <Button Content="_Apply filters" Click="ApplyFileFilters" HorizontalAlignment="Left" Margin="0"/>
                                 </StackPanel>
                             </Border>

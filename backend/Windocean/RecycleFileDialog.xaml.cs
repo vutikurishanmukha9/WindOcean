@@ -24,18 +24,24 @@ public partial class RecycleFileDialog : Window
 
         Files.ItemsSource = items.Select(item => new
         {
-            item.File, item.Status,
+            item.File,
+            item.Status,
             Allocation = item.File.LocalAllocatedBytes is { } size ? ByteSizeConverter.Format(size, units) : "Unknown"
         }).ToArray();
         var counted = items.Where(item => showResults ? item.Result?.Outcome == RecycleOutcome.Moved : item.Restriction is null)
             .ToArray();
-        var allocation = ByteSizeConverter.Format(counted.Sum(item => item.File.AllocatedBytes), units);
+        var known = counted.Where(item => item.File.LocalAllocatedBytes.HasValue).ToArray();
+        var allocation = known.Length == 0 && counted.Length > 0
+            ? "Local allocation unknown"
+            : $"{ByteSizeConverter.Format(known.Sum(item => item.File.LocalAllocatedBytes.GetValueOrDefault()), units)} measured at last scan";
+        if (known.Length > 0 && known.Length < counted.Length)
+            allocation += $" · {counted.Length - known.Length:N0} with unknown allocation";
         if (showResults)
         {
             Title = Heading.Text = "Recycle Bin results";
             Explanation.Text = counted.Length == 0 ? "WindOcean couldn’t confirm a move for any selected file." :
                 "You can restore the moved files from the Windows Recycle Bin. They may still use space on this drive.";
-            Total.Text = $"{counted.Length:N0} moved · {allocation} of allocation from the last scan";
+            Total.Text = $"{counted.Length:N0} moved · {allocation}";
         }
         else if (counted.Length > 0)
         {
@@ -44,7 +50,7 @@ public partial class RecycleFileDialog : Window
             Explanation.Text = counted.Length == items.Count
                 ? "You can restore the files from Windows. They may still use space on this drive."
                 : "WindOcean will skip the items marked unavailable. You can restore the moved files from Windows.";
-            Total.Text = $"Eligible allocation at last scan · {allocation}";
+            Total.Text = $"{counted.Length:N0} eligible · {allocation}";
             return;
         }
         else

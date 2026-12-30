@@ -7,7 +7,7 @@ import {
 import { version } from '../package.json'
 import { demoDrives, demoEntries, demoOverview } from './demo'
 import { size } from './data'
-import { loadWindowsRelease, type PackageKind, type WindowsPackage, type WindowsRelease } from './release'
+import { downloadName, loadWindowsRelease, type PackageKind, type WindowsPackage, type WindowsRelease } from './release'
 import { Brand, Dashboard, DriveSelect, FileTable, Panel, followRoute } from './ui'
 import { Applications, Explorer, History as HistoryView } from './views'
 import './landing.css'
@@ -84,7 +84,7 @@ function PackageDownload({ file, primary = false }: { file: WindowsPackage; prim
         <p>{description}</p>
       </div>
       <div className="package-size">{file.bytes !== undefined ? size(file.bytes) : 'Windows x64'}</div>
-      <a className={`button ${primary ? 'primary' : 'secondary'} package-action`} href={file.href} download={file.name}
+      <a className={`button ${primary ? 'primary' : 'secondary'} package-action`} href={file.href} download={downloadName(file)}
         aria-label={`Download ${title}`}><Download size={16} aria-hidden="true" /> Download</a>
     </div>
     {file.sha256 && <details className="package-checksum">
@@ -289,7 +289,7 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
             </h1>
             <p>See what’s taking up space on your Windows PC. Scan a drive or folder, inspect app storage, and compare snapshots. Scan results stay on your PC.</p>
             <div className="landing-actions">
-              {primary && !local ? <a className="button primary landing-action" href={primary.href} download={primary.name}>
+              {primary && !local ? <a className="button primary landing-action" href={primary.href} download={downloadName(primary)}>
                 <Download size={18} aria-hidden="true" /> {primary.kind === 'installer' ? 'Download for Windows' : 'Download portable ZIP'}
               </a> : <a className="button primary landing-action" href={local ? '#sample-scan' : '#windows-packages'} onClick={local ? () => setDemoOpen(true) : undefined}>
                 {local ? <Play size={17} aria-hidden="true" /> : <ArrowDown size={17} aria-hidden="true" />}

@@ -13,7 +13,7 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
     private const int BatchSize = 4096;
     private readonly string excludedPath = string.IsNullOrEmpty(excludedDirectory) ? "" :
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(excludedDirectory));
-    private readonly record struct DirectoryItem(string Name, FileAttributes Attributes);
+    internal readonly record struct DirectoryItem(string Name, FileAttributes Attributes);
     private sealed record Batch(List<StorageEntry> Entries, List<ScanIssue> Issues);
 
     private sealed class Folder(StorageEntry entry, Ownership? owner)
@@ -29,7 +29,8 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
         RunAsync(scan, publish, cancellation, rollup: null);
 
     internal async Task<ScanStatus> RunAsync(ScanStatus scan, Action<ScanStatus> publish, CancellationToken cancellation,
-        ScanStore.ScanRollup? rollup, IEnumerable<VirtualDiskRegistration>? virtualDiskRegistrations = null)
+        ScanStore.ScanRollup? rollup, IEnumerable<VirtualDiskRegistration>? virtualDiskRegistrations = null,
+        Func<string, IEnumerator<DirectoryItem>>? enumerateDirectory = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var attribution = new Attribution(rulesDirectory);
@@ -54,16 +55,23 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
         var save = WriteBatchesAsync();
         try
         {
-            Open(new(root, rootOwner));
+            try { Open(new(root, rootOwner)); }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                throw RootReadError(ex);
+            }
             while (stack.TryPeek(out var frame))
             {
                 lifetime.Token.ThrowIfCancellationRequested();
                 var folder = frame.Folder;
                 var hasEntry = false;
                 try { hasEntry = frame.Enumerator.MoveNext(); }
-                catch (Exception ex) when (IsFileError(ex) && folder.Entry.ParentId != 0)
+                catch (Exception ex) when (IsFileError(ex))
                 {
+                    if (folder.Entry.ParentId == 0) throw RootReadError(ex);
                     Report(folder.Entry.Path, ex.Message);
+                    // Record an incomplete contribution without guessing how many entries were missed.
+                    folder.Unmeasured++;
                 }
 
                 if (!hasEntry)
@@ -71,7 +79,9 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
                     stack.Pop().Enumerator.Dispose();
                     entries.Add(folder.Entry with
                     {
-                        LogicalBytes = folder.Logical, AllocatedBytes = folder.Allocated, UnmeasuredFiles = folder.Unmeasured
+                        LogicalBytes = folder.Logical,
+                        AllocatedBytes = folder.Allocated,
+                        UnmeasuredFiles = folder.Unmeasured
                     });
                     directories++;
                     if (stack.TryPeek(out var parent))
@@ -98,7 +108,7 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
             await save;
             cancellation.ThrowIfCancellationRequested();
             store.SaveApplications(scan.Id, attribution.Applications);
-            store.SaveScanEvidence(scan.Id, attribution.RuleVersion, Convert.ToHexString(skippedSignature), virtualDisks.Finish());
+            store.SaveScanEvidence(scan.Id, attribution.RuleVersion, "v2:" + Convert.ToHexString(skippedSignature), virtualDisks.Finish());
             var result = Snapshot();
             publish(result);
             return result;
@@ -123,7 +133,7 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
             var attributes = File.GetAttributes(nativePath);
             if (!WindowsStorage.CanEnumerateDirectory(folder.Entry.Path, attributes))
                 throw new IOException("The folder became linked or offline.");
-            var enumerator = new FileSystemEnumerable<DirectoryItem>(nativePath,
+            var enumerator = enumerateDirectory?.Invoke(folder.Entry.Path) ?? new FileSystemEnumerable<DirectoryItem>(nativePath,
                 static (ref FileSystemEntry entry) => new(entry.FileName.ToString(), entry.Attributes), options).GetEnumerator();
             stack.Push((folder, enumerator));
         }
@@ -153,7 +163,8 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
                 catch (Exception ex) when (IsFileError(ex))
                 {
                     Report(path, ex.Message);
-                    entries.Add(entry);
+                    entries.Add(entry with { UnmeasuredFiles = 1 });
+                    folder.Unmeasured++;
                     directories++;
                 }
                 return;
@@ -228,8 +239,8 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
 
         void Remember(string path, string reason)
         {
-            var key = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant() + "\0" + reason));
-            for (var index = 0; index < skippedSignature.Length; index++) skippedSignature[index] ^= key[index];
+            var key = SHA256.HashData(Encoding.UTF8.GetBytes(path + "\0" + reason));
+            AddCoverageDigest(skippedSignature, key);
         }
 
         ScanStatus Snapshot() => scan with
@@ -241,6 +252,19 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
             ReparsePoints = linksSkipped
         };
     }
+
+    internal static void AddCoverageDigest(Span<byte> total, ReadOnlySpan<byte> digest)
+    {
+        var carry = 0;
+        for (var index = total.Length - 1; index >= 0; index--)
+        {
+            var sum = total[index] + digest[index] + carry;
+            total[index] = unchecked((byte)sum);
+            carry = sum >> 8;
+        }
+    }
+
+    private static IOException RootReadError(Exception cause) => new($"Could not finish reading the scan location. {cause.Message}", cause);
 
     private static bool IsFileError(Exception ex) => ex is IOException or UnauthorizedAccessException
         or System.Security.SecurityException;

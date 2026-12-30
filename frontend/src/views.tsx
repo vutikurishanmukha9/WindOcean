@@ -52,7 +52,7 @@ function ApplicationDetail({ details }: { details: AppDetails }) {
         <Metric icon={<HardDrive size={17} />} title="Outside installation" value={size(Math.max(0, app.allocatedBytes - app.installationBytes))} detail="Allocated bytes in other paths" />
       </div>
       {components.length ? <ResultsTable label="Storage by application component" columns={componentColumns} numericFrom={2}>
-        {components.map(item => <tr role="row" key={JSON.stringify([item.component, item.confidence])}>
+        {components.map((item, index) => <tr role="row" key={JSON.stringify([item.component, item.confidence, index])}>
           <ResultCell><b>{item.component}</b></ResultCell>
           <ResultCell label={componentColumns[1]}><span className="tag">{item.confidence}</span></ResultCell>
           <ResultCell label={componentColumns[2]} numeric>{size(item.bytes)}</ResultCell>

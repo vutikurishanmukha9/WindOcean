@@ -8,36 +8,42 @@ internal static class TreemapLayout
     internal static Rect[] Squarify(IReadOnlyList<long> weights, Rect bounds)
     {
         var rectangles = new Rect[weights.Count];
-        if (weights.Count == 0 || bounds.Width <= 0 || bounds.Height <= 0) return rectangles;
+        if (!IsDrawable(bounds)) return rectangles;
 
-        var suffix = new double[weights.Count + 1];
-        for (var index = weights.Count - 1; index >= 0; index--)
-            suffix[index] = suffix[index + 1] + weights[index];
-        for (var first = 0; first < weights.Count;)
+        var positive = Enumerable.Range(0, weights.Count).Where(index => weights[index] > 0).ToArray();
+        var suffix = new double[positive.Length + 1];
+        for (var index = positive.Length - 1; index >= 0; index--)
+            suffix[index] = suffix[index + 1] + weights[positive[index]];
+        for (var first = 0; first < positive.Length;)
         {
-            if (bounds.Width <= 0 || bounds.Height <= 0) break;
+            if (!IsDrawable(bounds)) break;
             var remaining = suffix[first];
             var vertical = bounds.Width >= bounds.Height;
             var shortSide = vertical ? bounds.Height : bounds.Width;
-            var stripScale = shortSide * shortSide * remaining / (bounds.Width * bounds.Height);
-            double sum = weights[first];
+            var longSide = vertical ? bounds.Width : bounds.Height;
+            var stripScale = shortSide / longSide * remaining;
+            double maximum = weights[positive[first]];
+            var sum = maximum;
             var end = first + 1;
-            var worst = Aspect(sum, weights[first], weights[first], stripScale);
-            while (end < weights.Count)
+            var worst = Aspect(sum, maximum, maximum, stripScale);
+            while (end < positive.Length)
             {
-                var next = Aspect(sum + weights[end], weights[first], weights[end], stripScale);
+                var weight = weights[positive[end]];
+                var next = Aspect(sum + weight, maximum, weight, stripScale);
                 if (next > worst) break;
                 worst = next;
-                sum += weights[end++];
+                sum += weight;
+                end++;
             }
 
-            var thickness = (vertical ? bounds.Width : bounds.Height) * (end == weights.Count ? 1 : sum / remaining);
+            var thickness = longSide * (end == positive.Length ? 1 : Math.Min(1, sum / remaining));
             var position = vertical ? bounds.Top : bounds.Left;
             var edge = vertical ? bounds.Bottom : bounds.Right;
             for (var index = first; index < end; index++)
             {
-                var length = index == end - 1 ? Math.Max(0, edge - position) : shortSide * weights[index] / sum;
-                rectangles[index] = vertical
+                var available = Math.Max(0, edge - position);
+                var length = index == end - 1 ? available : Math.Min(available, shortSide * (weights[positive[index]] / sum));
+                rectangles[positive[index]] = vertical
                     ? new(bounds.Left, position, thickness, length)
                     : new(position, bounds.Top, length, thickness);
                 position += length;
@@ -50,6 +56,10 @@ internal static class TreemapLayout
         return rectangles;
     }
 
-    private static double Aspect(double sum, double maximum, double minimum, double scale) =>
-        Math.Max(scale * maximum / (sum * sum), sum * sum / (scale * minimum));
+    internal static bool IsDrawable(Rect bounds) => bounds.Width > 0 && bounds.Height > 0 &&
+        double.IsFinite(bounds.Left) && double.IsFinite(bounds.Top) && double.IsFinite(bounds.Right) && double.IsFinite(bounds.Bottom);
+
+    private static double Aspect(double sum, double maximum, double minimum, double scale) => scale > 0
+        ? Math.Max(scale * maximum / (sum * sum), sum * sum / (scale * minimum))
+        : double.PositiveInfinity;
 }

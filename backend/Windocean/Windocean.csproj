@@ -22,7 +22,6 @@
     <EmbeddedResource Include="../../LICENSE" LogicalName="Windocean.LICENSE.txt" />
   </ItemGroup>
   <ItemGroup Condition="'$(PublishSingleFile)' != 'true'">
-    <Content Include="../../rules/*.json" Link="rules/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/Open-Windocean.cmd" Link="Open-Windocean.cmd" CopyToPublishDirectory="PreserveNewest"
              Condition="'$(DistributionChannel)' != 'MicrosoftStore'" />
     <Content Include="../../LICENSE" Link="LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />

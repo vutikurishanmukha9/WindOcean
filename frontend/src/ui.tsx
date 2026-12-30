@@ -77,7 +77,7 @@ export function Metric({ icon, title, value, detail, warning = false }: {
 }
 
 export function CategoryBars({ categories }: { categories: Category[] }) {
-  const ranked = categories.filter(item => item.bytes > 0)
+  const ranked = categories.filter(item => Number.isFinite(item.bytes) && item.bytes > 0)
     .sort((a, b) => b.bytes - a.bytes || a.category.localeCompare(b.category))
   const total = ranked.reduce((sum, item) => sum + item.bytes, 0)
   return <ul className="category-bars" role="list" aria-label="Share of indexed storage">
@@ -86,7 +86,7 @@ export function CategoryBars({ categories }: { categories: Category[] }) {
         <span className="category-label"><i className="category-swatch" aria-hidden="true" /><span>{category}</span></span>
         <div className="category-values"><strong>{size(bytes)}</strong><span>{storageShare(bytes, total)}</span></div>
       </div>
-      <div className="category-track" aria-hidden="true"><div style={{ width: `${bytes / total * 100}%` }} /></div>
+        <div className="category-track" aria-hidden="true"><div style={{ width: `${Number.isFinite(total) && total > 0 ? bytes / total * 100 : 0}%` }} /></div>
     </li>)}
   </ul>
 }

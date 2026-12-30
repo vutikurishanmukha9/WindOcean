@@ -1,4 +1,5 @@
 import CSQLite
+import Darwin
 import Foundation
 
 enum Value {
@@ -10,20 +11,68 @@ enum Value {
 }
 
 final class Database {
-    private let handle: OpaquePointer
+    fileprivate let handle: OpaquePointer
+    private let filename: String
 
     init(_ url: URL) throws {
+        let path = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+        try Self.protectFiles(at: path)
         var connection: OpaquePointer?
-        let result = sqlite3_open_v2(url.path, &connection, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        let result = sqlite3_open_v2(path, &connection, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
         guard result == SQLITE_OK, let connection else {
             if let connection { sqlite3_close(connection) }
             throw StorageFailure("The local storage index could not be opened.")
         }
+        do {
+            guard sqlite3_busy_timeout(connection, 10000) == SQLITE_OK else {
+                throw StorageFailure(String(cString: sqlite3_errmsg(connection)))
+            }
+            let registration = sqlite3_create_function_v2(connection, "fold_search", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+                nil, { context, _, arguments in
+                    guard let value = arguments?[0], let bytes = sqlite3_value_text(value) else {
+                        sqlite3_result_null(context)
+                        return
+                    }
+                    let original = String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_value_bytes(value))), as: UTF8.self)
+                    let folded = original.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+                        .precomposedStringWithCanonicalMapping
+                    guard let size = Int32(exactly: folded.utf8.count) else {
+                        sqlite3_result_error_toobig(context)
+                        return
+                    }
+                    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                    folded.withCString { sqlite3_result_text(context, $0, size, transient) }
+                }, nil, nil, nil)
+            guard registration == SQLITE_OK else { throw StorageFailure(String(cString: sqlite3_errmsg(connection))) }
+            try Self.protectFiles(at: path)
+        } catch {
+            sqlite3_close(connection)
+            throw error
+        }
+        filename = path
         handle = connection
-        sqlite3_busy_timeout(connection, 10000)
     }
 
     deinit { sqlite3_close(handle) }
+
+    func protectFiles() throws { try Self.protectFiles(at: filename) }
+
+    private static func protectFiles(at filename: String) throws {
+        for path in [filename, filename + "-wal", filename + "-shm", filename + "-journal"] {
+            let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            if fd < 0 && errno == ENOENT { continue }
+            guard fd >= 0 else { throw StorageFailure("The storage index or a companion file is inaccessible or linked.") }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  info.st_uid == geteuid(), info.st_nlink == 1 else {
+                throw StorageFailure("The storage index requires regular files owned by the current user.")
+            }
+            if info.st_mode & 0o777 != 0o600 && fchmod(fd, 0o600) != 0 {
+                throw StorageFailure("The storage index permissions could not be set.")
+            }
+        }
+    }
 
     func script(_ sql: String) throws {
         try check(sqlite3_exec(handle, sql, nil, nil, nil))
@@ -51,7 +100,7 @@ final class Database {
                 sqlite3_finalize(statement)
                 throw StorageFailure("Expected a single storage index statement.")
             }
-            return Statement(handle, statement)
+            return Statement(self, statement)
         }
     }
 
@@ -61,11 +110,12 @@ final class Database {
 }
 
 final class Statement {
-    private let database: OpaquePointer
+    private let owner: Database
+    private var database: OpaquePointer { owner.handle }
     private let handle: OpaquePointer
 
-    init(_ database: OpaquePointer, _ handle: OpaquePointer) {
-        self.database = database
+    init(_ owner: Database, _ handle: OpaquePointer) {
+        self.owner = owner
         self.handle = handle
     }
 
@@ -91,7 +141,9 @@ final class Statement {
             let index = Int32(position + 1)
             let code: Int32
             switch value {
-            case .text(let text): code = sqlite3_bind_text(handle, index, text, -1, transient)
+            case .text(let text):
+                guard let size = Int32(exactly: text.utf8.count) else { throw StorageFailure("Storage index text is too long.") }
+                code = text.withCString { sqlite3_bind_text(handle, index, $0, size, transient) }
             case .number(let number): code = sqlite3_bind_int64(handle, index, number)
             case .real(let number): code = sqlite3_bind_double(handle, index, number)
             case .null: code = sqlite3_bind_null(handle, index)
@@ -109,7 +161,8 @@ final class Statement {
     }
 
     func text(_ index: Int32) -> String? {
-        sqlite3_column_text(handle, index).map { String(cString: $0) }
+        guard let bytes = sqlite3_column_text(handle, index) else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(handle, index))), as: UTF8.self)
     }
 
     func requiredText(_ index: Int32) throws -> String {

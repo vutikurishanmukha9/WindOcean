@@ -397,9 +397,17 @@ public sealed partial class ScanStore
             INSERT INTO virtualDisks (scanId, path, owner, name, source, fileBytes, hostBytes, identity, coverage)
             VALUES (@scanId, @Path, @Owner, @Name, @Source, @FileBytes, @HostBytes, @Identity, @Coverage)
             """, virtualDisks.Select(disk => new
-            {
-                scanId, disk.Path, disk.Owner, disk.Name, disk.Source, disk.FileBytes, disk.HostBytes, disk.Identity, disk.Coverage
-            }), transaction);
+        {
+            scanId,
+            disk.Path,
+            disk.Owner,
+            disk.Name,
+            disk.Source,
+            disk.FileBytes,
+            disk.HostBytes,
+            disk.Identity,
+            disk.Coverage
+        }), transaction);
         db.Execute("""
             UPDATE scans SET ruleVersion = @ruleVersion, skipSignature = @skipSignature, virtualDisksCaptured = 1
             WHERE id = @scanId
@@ -461,14 +469,26 @@ public sealed partial class ScanStore
                 INSERT INTO applicationFootprints (scanId, applicationId, component, confidence, bytes, files)
                 VALUES (@scanId, @ApplicationId, @Component, @Confidence, @Bytes, @Files)
                 """, footprints.Select(row => new
-                {
-                    scanId, row.Key.ApplicationId, row.Key.Component, row.Key.Confidence, row.Value.Bytes, row.Value.Files
-                }), transaction);
+            {
+                scanId,
+                row.Key.ApplicationId,
+                row.Key.Component,
+                row.Key.Confidence,
+                row.Value.Bytes,
+                row.Value.Files
+            }), transaction);
             db.Execute("""
                 INSERT INTO cloudTotals (scanId, state, files, logicalBytes, measuredLocalBytes, unmeasuredFiles)
                 VALUES (@scanId, @State, @Files, @LogicalBytes, @MeasuredLocalBytes, @UnmeasuredFiles)
-                """, clouds.Values.Select(row => new { scanId, row.State, row.Files, row.LogicalBytes, row.MeasuredLocalBytes,
-                    row.UnmeasuredFiles }), transaction);
+                """, clouds.Values.Select(row => new
+            {
+                scanId,
+                row.State,
+                row.Files,
+                row.LogicalBytes,
+                row.MeasuredLocalBytes,
+                row.UnmeasuredFiles
+            }), transaction);
         }
     }
 
@@ -887,7 +907,7 @@ public sealed partial class ScanStore
             var children = Children(folder.Id, previewLimit);
             var preview = new TreemapContents(folder, children);
             // A single dominant subfolder would otherwise replace one oversized blank tile with another.
-            if (children.FirstOrDefault() is { Kind: "directory" } largest && largest.AllocatedBytes >= folder.AllocatedBytes * 0.7)
+            if (children.FirstOrDefault() is { Kind: "directory" } largest && (Int128)largest.AllocatedBytes * 10 >= (Int128)folder.AllocatedBytes * 7)
                 preview = preview with
                 {
                     Previews = new Dictionary<long, TreemapContents>

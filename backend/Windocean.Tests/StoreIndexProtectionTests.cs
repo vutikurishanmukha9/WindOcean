@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -11,6 +12,73 @@ public sealed class StoreIndexProtectionCollection { }
 [Collection("Store index protection")]
 public sealed class StoreIndexProtectionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EncryptedIndexRetainsItsDataWhenKeyIsMissingOrInvalid(bool replaceWithInvalidKey)
+    {
+        var temporary = Directory.CreateTempSubdirectory("windocean-store-key-unavailable-");
+        try
+        {
+            var filename = Path.Combine(temporary.FullName, "storage.sqlite");
+            var keyFile = filename + ".key";
+            var marker = Path.Combine(temporary.FullName, "Existing project");
+            new ScanStore(filename, protectIndex: true).SetProjectFolder(marker, true);
+            SqliteConnection.ClearAllPools();
+            var index = File.ReadAllBytes(filename);
+            var key = File.ReadAllBytes(keyFile);
+
+            if (replaceWithInvalidKey)
+            {
+                var invalidKey = "WOK2invalid"u8.ToArray();
+                File.WriteAllBytes(keyFile, invalidKey);
+                Assert.Throws<CryptographicException>(() => new ScanStore(filename, protectIndex: true));
+                Assert.Equal(invalidKey, File.ReadAllBytes(keyFile));
+            }
+            else
+            {
+                File.Delete(keyFile);
+                Assert.Throws<IOException>(() => new ScanStore(filename, protectIndex: true));
+                Assert.False(File.Exists(keyFile));
+            }
+
+            Assert.Equal(index, File.ReadAllBytes(filename));
+            File.WriteAllBytes(keyFile, key);
+            Assert.Equal(marker, Assert.Single(new ScanStore(filename, protectIndex: true).ProjectFolders()));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            temporary.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExistingStoreIndexReopensWithItsLegacyKeyEnvelope()
+    {
+        var temporary = Directory.CreateTempSubdirectory("windocean-store-legacy-key-");
+        try
+        {
+            var filename = Path.Combine(temporary.FullName, "storage.sqlite");
+            var keyFile = filename + ".key";
+            var marker = Path.Combine(temporary.FullName, "Existing project");
+            new ScanStore(filename, protectIndex: true).SetProjectFolder(marker, true);
+            SqliteConnection.ClearAllPools();
+            var envelope = File.ReadAllBytes(keyFile);
+            Assert.True(envelope.AsSpan().StartsWith("WOK2"u8));
+            var key = ProtectedData.Unprotect(envelope[4..], "WindOcean Clean Store index key"u8.ToArray(), DataProtectionScope.CurrentUser);
+            try { File.WriteAllBytes(keyFile, ProtectedData.Protect(key, null, DataProtectionScope.CurrentUser)); }
+            finally { CryptographicOperations.ZeroMemory(key); }
+
+            Assert.Equal(marker, Assert.Single(new ScanStore(filename, protectIndex: true).ProjectFolders()));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            temporary.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ProtectedSessionScansComparesAndExportsAcrossReopen()
     {

@@ -197,9 +197,9 @@ public sealed partial class ScanStore
               WHERE o.scanId = @previousId AND NOT EXISTS (SELECT 1 FROM comparedPairs p WHERE p.oldId = o.id)
             ), attributed AS MATERIALIZED (
               SELECT *,
-                (SELECT path FROM projectFolders p WHERE starts_folded(beforeCountedPath, p.path || char(92))
+                (SELECT path FROM projectFolders p WHERE starts_folded(beforeCountedPath, rtrim(p.path, char(92)) || char(92))
                    ORDER BY length(p.path) DESC LIMIT 1) AS beforeProject,
-                (SELECT path FROM projectFolders p WHERE starts_folded(afterCountedPath, p.path || char(92))
+                (SELECT path FROM projectFolders p WHERE starts_folded(afterCountedPath, rtrim(p.path, char(92)) || char(92))
                    ORDER BY length(p.path) DESC LIMIT 1) AS afterProject
               FROM differences
             )

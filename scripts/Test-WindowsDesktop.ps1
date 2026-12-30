@@ -28,6 +28,7 @@ try {
         try {
             if (!$process.WaitForExit(30000)) {
                 $process.Kill()
+                if (!$process.WaitForExit(5000)) { Write-Warning 'The timed-out scan process did not exit after termination.' }
                 throw 'The native fixture scan timed out.'
             }
             $result = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json

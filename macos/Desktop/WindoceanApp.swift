@@ -276,7 +276,7 @@ private struct Dashboard: View {
             .frame(minHeight: 95)
             let comparison = storage.comparison
             Text(comparison?.reason ?? comparison?.allocated.map {
-                "\(size($0)) change in indexed allocation. Up to 200 observed changes."
+                "\(signedSize($0)) change in indexed allocation. Up to 200 observed changes."
             } ?? "Complete two comparable scans of this scope to see changes.").foregroundStyle(.secondary)
             Table(Array((comparison?.changes ?? []).enumerated()).map(ChangeRow.init)) {
                 TableColumn("Change") { Text($0.change.kind) }

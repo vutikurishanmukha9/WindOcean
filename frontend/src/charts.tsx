@@ -42,6 +42,7 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
   entries: Entry[]; allocatedBytes: number; onDirectory: (id: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<ReturnType<typeof init> | null>(null)
   const openDirectory = useEffectEvent(onDirectory)
   const [pixelArea, setPixelArea] = useState(0)
   const folders = entries.filter(entry => entry.kind === 'directory')
@@ -51,12 +52,33 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
   useEffect(() => {
     const element = host.current
     if (!element) return
+    const chart = init(element)
+    chartRef.current = chart
+    chart.on('click', point => {
+      const tile = point.data as Tile | undefined
+      if (tile?.kind === 'directory') openDirectory(Number(tile.id))
+    })
+    const observer = new ResizeObserver(([measurement]) => {
+      chart.resize()
+      if (measurement) setPixelArea(measurement.contentRect.width * measurement.contentRect.height)
+    })
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      chartRef.current = null
+      chart.dispose()
+    }
+  }, [])
+
+  useEffect(() => {
+    const element = host.current
+    const chart = chartRef.current
+    if (!element || !chart) return
     const tiles: Tile[] = visible.map(item => ({
       id: String(item.id), kind: item.kind, category: item.category, name: item.name, value: item.allocatedBytes,
     }))
     if (remainder > 0) tiles.push({ id: 'other', kind: 'remainder', category: null, name: 'Smaller entries', value: remainder })
     const theme = chartTheme(element)
-    const chart = init(element)
     chart.setOption({
       ...theme.options,
       tooltip: {
@@ -87,17 +109,7 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
           }
         }),
       }],
-    })
-    chart.on('click', point => {
-      const tile = point.data as Tile | undefined
-      if (tile?.kind === 'directory') openDirectory(Number(tile.id))
-    })
-    const observer = new ResizeObserver(([measurement]) => {
-      chart.resize()
-      if (measurement) setPixelArea(measurement.contentRect.width * measurement.contentRect.height)
-    })
-    observer.observe(element)
-    return () => { observer.disconnect(); chart.dispose() }
+    }, { notMerge: true })
   }, [visible, remainder, total])
   return <><figure className="treemap-figure">
     <div className="chart treemap-chart" ref={host} role="img"

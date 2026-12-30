@@ -10,6 +10,26 @@ public sealed class ToolStorageAttributionTests : IDisposable
     private readonly string temporary = Directory.CreateTempSubdirectory("windocean-tools-").FullName;
 
     [Fact]
+    public void RulesUseTheMostSpecificExistingPathAndIgnoreUnsetVariables()
+    {
+        var profile = Folder(@"roaming\Opera Software\Opera Stable");
+        var cache = Folder(@"local\Opera Software\Opera Stable\Default\Cache");
+        var localBoth = Folder(@"roaming\Opera Software\Opera Stable\Default\Cache");
+        var paths = new Dictionary<string, string> { ["APPDATA"] = Path.Join(temporary, "roaming"), ["PROFILE_NAME"] = "Opera Stable" };
+        string? Lookup(string name) => paths.GetValueOrDefault(name);
+        Assert.Equal(profile, ToolStorageAttribution.Expand(@"%APPDATA%\Opera Software\%PROFILE_NAME%", Lookup));
+        Assert.Null(ToolStorageAttribution.Expand(@"%APPDATA%\%UNSET%\Cache", Lookup));
+        Assert.Null(new Attribution(null, Lookup).ScopeOwner(cache));
+
+        paths["LOCALAPPDATA"] = paths["APPDATA"];
+        var attribution = new Attribution(null, Lookup);
+        Assert.Equal("Profiles", attribution.ScopeOwner(profile)?.Component);
+        var owner = attribution.ScopeOwner(localBoth);
+        Assert.Equal("opera", owner?.ApplicationId);
+        Assert.Equal("Cache", owner?.Component);
+    }
+
+    [Fact]
     public void EmbeddedRulesVerifyDefaultsAndRelocatedToolDirectories()
     {
         var user = Folder("user");
@@ -46,7 +66,10 @@ public sealed class ToolStorageAttributionTests : IDisposable
 
         var environment = new Dictionary<string, string>
         {
-            ["USERPROFILE"] = user, ["LOCALAPPDATA"] = local, ["APPDATA"] = roaming, ["ProgramData"] = programData,
+            ["USERPROFILE"] = user,
+            ["LOCALAPPDATA"] = local,
+            ["APPDATA"] = roaming,
+            ["ProgramData"] = programData,
             ["CARGO_TARGET_DIR"] = Path.Join(temporary, "relocated-cargo"),
             ["ANDROID_HOME"] = Path.Join(temporary, "relocated-sdk"),
             ["ANDROID_AVD_HOME"] = Path.Join(temporary, "relocated-avd"),

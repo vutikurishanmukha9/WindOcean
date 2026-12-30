@@ -91,11 +91,14 @@ public partial class Dashboard
 
     private void PaintMapLevel(TreemapContents contents, Rect bounds, int depth)
     {
+        if (!TreemapLayout.IsDrawable(bounds)) return;
         var tiles = new List<MapTile>();
         var other = contents.RemainingBytes;
-        var total = contents.Entries.Sum(entry => (double)entry.AllocatedBytes) + other;
-        var minimumBytes = total * 280 / (bounds.Width * bounds.Height);
-        foreach (var entry in contents.Entries)
+        var allocated = contents.Entries.Where(entry => entry.AllocatedBytes > 0);
+        var total = allocated.Sum(entry => (double)entry.AllocatedBytes) + other;
+        if (total <= 0) return;
+        var minimumBytes = total * (280 / bounds.Width / bounds.Height);
+        foreach (var entry in allocated)
         {
             if (entry.AllocatedBytes < minimumBytes) other += entry.AllocatedBytes;
             else tiles.Add(new(entry, entry.AllocatedBytes));
@@ -108,7 +111,7 @@ public partial class Dashboard
         {
             var tile = tiles[index];
             var rectangle = rectangles[index];
-            if (rectangle.Width <= 0 || rectangle.Height <= 0) continue;
+            if (!TreemapLayout.IsDrawable(rectangle)) continue;
             rectangle.Inflate(-Math.Min(1.5, rectangle.Width / 8), -Math.Min(1.5, rectangle.Height / 8));
             var color = tile.Entry?.Kind switch
             {
@@ -140,7 +143,7 @@ public partial class Dashboard
     {
         var name = tile.Entry?.Name ?? "Other indexed items";
         var bytes = FormatSize(tile.Bytes);
-        var share = (tile.Bytes / total).ToString("P1", CultureInfo.CurrentCulture);
+        var share = (total > 0 ? tile.Bytes / total : 0).ToString("P1", CultureInfo.CurrentCulture);
         var path = tile.Entry?.Path ?? directory.Path;
         var kind = tile.Entry?.Kind == "directory" ? "Folder" : "File";
         var label = tile.Entry is null ? name : $"{kind}: {name}";
@@ -189,14 +192,21 @@ public partial class Dashboard
         if (bounds.Width < 38 || bounds.Height < 27) return null;
         var title = new TextBlock
         {
-            Text = name, FontSize = bounds.Width >= 130 ? 14 : 11, FontWeight = FontWeights.SemiBold,
+            Text = name,
+            FontSize = bounds.Width >= 130 ? 14 : 11,
+            FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         if (isHeader)
         {
             var line = new DockPanel();
-            var size = new TextBlock { Text = bounds.Width >= 210 ? $"{bytes} · {share}" : bytes, FontSize = 12,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            var size = new TextBlock
+            {
+                Text = bounds.Width >= 210 ? $"{bytes} · {share}" : bytes,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
             DockPanel.SetDock(size, Dock.Right);
             line.Children.Add(size);
             line.Children.Add(title);
@@ -205,13 +215,18 @@ public partial class Dashboard
         if (bounds.Height < 44) return title;
         var body = new StackPanel();
         body.Children.Add(title);
-        body.Children.Add(new TextBlock { Text = bounds.Width >= 135 ? $"{bytes} · {share}" : bytes,
-            FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        body.Children.Add(new TextBlock
+        {
+            Text = bounds.Width >= 135 ? $"{bytes} · {share}" : bytes,
+            FontSize = 11,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
         return body;
     }
 
     private void PlaceMapVisual(FrameworkElement element, Rect bounds)
     {
+        if (!TreemapLayout.IsDrawable(bounds)) return;
         element.Width = bounds.Width;
         element.Height = bounds.Height;
         Canvas.SetLeft(element, bounds.Left);

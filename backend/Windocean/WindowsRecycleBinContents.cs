@@ -107,11 +107,17 @@ internal static partial class WindowsRecycleBin
         if (SHGetIDListFromObject(item, out var id) < 0 || id == IntPtr.Zero) return null;
         try
         {
-            var bytes = new byte[ILGetSize(id)];
-            Marshal.Copy(id, bytes, 0, bytes.Length);
-            return Convert.ToBase64String(bytes);
+            return EncodeIdentifier(id, ILGetSize(id));
         }
         finally { Marshal.FreeCoTaskMem(id); }
+    }
+
+    internal static string? EncodeIdentifier(IntPtr id, uint length)
+    {
+        if (id == IntPtr.Zero || length is < 2 or > 65_536) return null;
+        var bytes = new byte[length];
+        Marshal.Copy(id, bytes, 0, bytes.Length);
+        return Convert.ToBase64String(bytes);
     }
 
     private static RestoreRecycledItemOutcome RequestRestore(IShellItem item, IntPtr owner)
@@ -132,7 +138,11 @@ internal static partial class WindowsRecycleBin
                     const uint noAsync = 0x100;
                     var command = new InvokeCommandInfo
                     {
-                        Size = Marshal.SizeOf<InvokeCommandInfo>(), Mask = noAsync, Owner = owner, Verb = verb, Show = 1
+                        Size = Marshal.SizeOf<InvokeCommandInfo>(),
+                        Mask = noAsync,
+                        Owner = owner,
+                        Verb = verb,
+                        Show = 1
                     };
                     var status = menu.InvokeCommand(in command);
                     if (unchecked((uint)status) is 0x800704C7 or 0x80004004 or 0x80270000)
@@ -180,7 +190,7 @@ internal static partial class WindowsRecycleBin
 
     [DllImport("shell32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int ILGetSize(IntPtr id);
+    private static extern uint ILGetSize(IntPtr id);
 
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

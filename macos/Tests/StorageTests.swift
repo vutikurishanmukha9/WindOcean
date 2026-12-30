@@ -114,4 +114,46 @@ final class StorageTests: XCTestCase {
         XCTAssertNotNil(try index.comparison(third.id)?.reason)
         XCTAssertNil(try index.comparison(third.id)?.allocated)
     }
+
+    func testUnicodeSearchAndLinkSetChanges() throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let disk = fixture.appendingPathComponent("disk", isDirectory: true)
+        let folder = disk.appendingPathComponent("Équipe", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let original = folder.appendingPathComponent("ÉTUDE.bin")
+        let alias = folder.appendingPathComponent("ancien.bin")
+        try Data(repeating: 12, count: 8192).write(to: original)
+        try FileManager.default.linkItem(at: original, to: alias)
+        let index = try StorageIndex(folder: fixture.appendingPathComponent("index"))
+        let scope = try MacStorage.describe(disk)
+        let first = try index.scan(scope)
+        var query = FileQuery()
+        query.text = "e\u{301}tude"
+        XCTAssertEqual(try index.search(first.id, query).count, 1)
+
+        try FileManager.default.linkItem(at: original, to: folder.appendingPathComponent("0-new.bin"))
+        let second = try index.scan(scope)
+        let difference = try XCTUnwrap(index.comparison(second.id))
+        if scope.volumeKey != nil {
+            XCTAssertEqual(difference.changes.map(\.kind), ["Links changed"])
+            XCTAssertEqual(difference.allocated, 0)
+        }
+    }
+
+    func testSQLitePreservesEmbeddedNulsAndRejectsLinkedIndexes() throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let filename = fixture.appendingPathComponent("fixture.sqlite")
+        let statement = try Database(filename).prepare("SELECT ?")
+        let value = "left\0right"
+        try statement.bind([.text(value)])
+        XCTAssertTrue(try statement.next())
+        XCTAssertEqual(statement.text(0), value)
+
+        let link = fixture.appendingPathComponent("linked.sqlite")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: filename)
+        XCTAssertThrowsError(try Database(link))
+    }
 }

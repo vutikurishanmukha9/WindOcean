@@ -92,6 +92,95 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void TreemapSkipsInvalidWeightsWithoutMovingThePositiveTiles()
+    {
+        var bounds = new System.Windows.Rect(7, 13, 400, 240);
+        var mixed = TreemapLayout.Squarify([0, 100, -2, 50, 0], bounds);
+        var reference = TreemapLayout.Squarify([100, 50], bounds);
+        Assert.Equal(reference, new[] { mixed[1], mixed[3] });
+        Assert.All(new[] { mixed[0], mixed[2], mixed[4] }, tile => Assert.False(TreemapLayout.IsDrawable(tile)));
+        Assert.Empty(TreemapLayout.Squarify([], bounds));
+        Assert.All(TreemapLayout.Squarify([0, -3], bounds), tile => Assert.False(TreemapLayout.IsDrawable(tile)));
+        Assert.All(TreemapLayout.Squarify([100, 50], new(0, 0, 0, 240)), tile => Assert.False(TreemapLayout.IsDrawable(tile)));
+        Assert.All(TreemapLayout.Squarify([100], new(0, 0, double.PositiveInfinity, 240)), tile => Assert.False(TreemapLayout.IsDrawable(tile)));
+    }
+
+    [Fact]
+    public async Task FolderEnumerationFailureKeepsMeasuredFilesAndMarksAncestorCoveragePartial()
+    {
+        var root = Directory.CreateDirectory(Path.Join(temporary, "disk")).FullName;
+        var nested = Directory.CreateDirectory(Path.Join(root, "nested")).FullName;
+        File.WriteAllBytes(Path.Join(nested, "measured.bin"), new byte[65_536]);
+        var index = Directory.CreateDirectory(Path.Join(temporary, "index")).FullName;
+        var store = new ScanStore(Path.Join(index, "storage.sqlite"));
+        var scope = WindowsStorage.GetScope(root, index);
+        var scan = NewScan(root);
+        store.CreateScoped(scan, scope);
+        var scanner = new DriveScanner(store, null, index);
+        var measured = await scanner.RunAsync(scan, _ => { }, CancellationToken.None, null, [], path =>
+            (path == root ? new[] { new DriveScanner.DirectoryItem("nested", FileAttributes.Directory) } : Incomplete()).GetEnumerator());
+        store.Finish(measured with { Status = "completed", FinishedAt = DateTimeOffset.UtcNow.ToString("O") }, scope.Drive);
+
+        Assert.Equal(1, measured.Files);
+        Assert.Equal(1, measured.Issues);
+        var folders = store.Directory(scan.Id, 1, 10, 0)!;
+        Assert.Equal(measured.AllocatedBytes, folders.Directory.AllocatedBytes);
+        Assert.Equal(1, folders.Directory.UnmeasuredFiles);
+        Assert.Equal(1, Assert.Single(folders.Entries).UnmeasuredFiles);
+
+        var failed = NewScan(root);
+        store.CreateScoped(failed, scope);
+        var error = await Assert.ThrowsAsync<IOException>(() => scanner.RunAsync(failed, _ => { }, CancellationToken.None,
+            null, [], path => path == root ? FailsAtRoot().GetEnumerator() : Enumerable.Empty<DriveScanner.DirectoryItem>().GetEnumerator()));
+        Assert.Contains("scan location", error.Message);
+        Assert.Equal(scan.Id, store.GetOverview(root, null).Scan?.Id);
+
+        static IEnumerable<DriveScanner.DirectoryItem> Incomplete()
+        {
+            yield return new("measured.bin", FileAttributes.Normal);
+            throw new IOException("Unavailable after the first item.");
+        }
+
+        static IEnumerable<DriveScanner.DirectoryItem> FailsAtRoot()
+        {
+            yield return new("nested", FileAttributes.Directory);
+            throw new IOException("Root enumeration interrupted.");
+        }
+    }
+
+    [Fact]
+    public void CoverageDigestCountsRepeatedEntriesWithoutDependingOnEnumerationOrder()
+    {
+        byte[] first = [0, 0xff];
+        byte[] second = [0, 1];
+        var forward = new byte[2];
+        DriveScanner.AddCoverageDigest(forward, first);
+        DriveScanner.AddCoverageDigest(forward, second);
+        DriveScanner.AddCoverageDigest(forward, first);
+        var backward = new byte[2];
+        DriveScanner.AddCoverageDigest(backward, first);
+        DriveScanner.AddCoverageDigest(backward, first);
+        DriveScanner.AddCoverageDigest(backward, second);
+        Assert.Equal(backward, forward);
+        Assert.Equal(new byte[] { 1, 0xff }, forward);
+    }
+
+    [Fact]
+    public void RecycleBinRejectsInvalidShellIdentifierLengths()
+    {
+        var identity = Marshal.AllocCoTaskMem(4);
+        try
+        {
+            Marshal.WriteInt32(identity, 0x01020304);
+            Assert.Null(WindowsRecycleBin.EncodeIdentifier(identity, 0));
+            Assert.Null(WindowsRecycleBin.EncodeIdentifier(identity, 65_537));
+            Assert.Null(WindowsRecycleBin.EncodeIdentifier(IntPtr.Zero, 4));
+            Assert.Equal(Convert.ToBase64String(BitConverter.GetBytes(0x01020304)), WindowsRecycleBin.EncodeIdentifier(identity, 4));
+        }
+        finally { Marshal.FreeCoTaskMem(identity); }
+    }
+
+    [Fact]
     public void SystemStorageShowsMeasuredPortionsAndKeepsDeniedLocationsUnknown()
     {
         const string root = @"E:\";
@@ -711,7 +800,10 @@ public sealed class StorageTests : IDisposable
                     Identity: "stable-file")], []);
             var completed = scan with
             {
-                Status = "completed", FinishedAt = $"2026-11-{day:D2}T00:00:00Z", Files = 1, AllocatedBytes = bytes
+                Status = "completed",
+                FinishedAt = $"2026-11-{day:D2}T00:00:00Z",
+                Files = 1,
+                AllocatedBytes = bytes
             };
             store.Finish(completed, drive, default, reportStage: null, snapshotSaved: null, deferArchiving: true);
             return completed;
@@ -776,8 +868,10 @@ public sealed class StorageTests : IDisposable
         {
             var scan = NewScan(drive.Root) with
             {
-                Status = "completed", FinishedAt = $"2026-11-{day:D2}T00:00:00Z",
-                Files = entries.Length, AllocatedBytes = entries.Sum(entry => entry.AllocatedBytes)
+                Status = "completed",
+                FinishedAt = $"2026-11-{day:D2}T00:00:00Z",
+                Files = entries.Length,
+                AllocatedBytes = entries.Sum(entry => entry.AllocatedBytes)
             };
             store.CreateScoped(scan, scope);
             store.SetScanEvidence(scan.Id, "fixture-rules", "stable");
@@ -854,8 +948,10 @@ public sealed class StorageTests : IDisposable
         {
             var scan = NewScan(root) with
             {
-                Status = "completed", FinishedAt = $"2026-11-{day:D2}T00:00:00Z",
-                Files = 1, AllocatedBytes = bytes
+                Status = "completed",
+                FinishedAt = $"2026-11-{day:D2}T00:00:00Z",
+                Files = 1,
+                AllocatedBytes = bytes
             };
             store.CreateScoped(scan, new(drive, root, "fixture-volume"));
             store.SetScanEvidence(scan.Id, "fixture-rules", "stable");
@@ -956,7 +1052,11 @@ public sealed class StorageTests : IDisposable
                  Link(4, 2, @"F:\Beta\sample.txt", !alphaCounts)], []);
             var completed = scan with
             {
-                Status = "completed", FinishedAt = finishedAt, Files = 2, Directories = 2, AllocatedBytes = 100
+                Status = "completed",
+                FinishedAt = finishedAt,
+                Files = 2,
+                Directories = 2,
+                AllocatedBytes = 100
             };
             store.Finish(completed, drive);
             return completed;
@@ -1040,7 +1140,9 @@ public sealed class StorageTests : IDisposable
                     "Installation", "High", Identity: "same-file")], []);
             var completed = scan with
             {
-                Status = "completed", FinishedAt = DateTimeOffset.UtcNow.ToString("O"), Files = 1,
+                Status = "completed",
+                FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
+                Files = 1,
                 AllocatedBytes = 4096
             };
             store.Finish(completed, drive);

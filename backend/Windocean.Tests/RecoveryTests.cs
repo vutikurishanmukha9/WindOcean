@@ -12,6 +12,35 @@ public sealed class RecoveryTests : IDisposable
     private readonly string temporary = Directory.CreateTempSubdirectory("windocean-recovery-").FullName;
 
     [Fact]
+    public async Task DockerStopsOnHttpFailureInvalidJsonAndCancellation()
+    {
+        using var unavailable = new DockerStub(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var error = await Assert.ThrowsAsync<IOException>(() => new DockerRecovery(unavailable).InspectAsync(CancellationToken.None));
+        Assert.Contains("503", error.Message);
+
+        using var malformed = new DockerStub(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{") });
+        await Assert.ThrowsAsync<JsonException>(() => new DockerRecovery(malformed).InspectAsync(CancellationToken.None));
+
+        using var source = new CancellationTokenSource();
+        using var interrupted = new DockerStub(_ =>
+        {
+            source.Cancel();
+            throw new OperationCanceledException(source.Token);
+        });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DockerRecovery(interrupted).InspectAsync(source.Token));
+    }
+
+    [Fact]
+    public void RecoveryPreviewRejectsDuplicateInventoryAndSelectionIds()
+    {
+        var item = new RecoveryItem("selected", "Selected", 100, "unchanged");
+        var inventory = new RecoveryInventory("Fixture", "test", 100, 0, 0, [item], new HashSet<string> { item.Id });
+        Assert.True(RecoveryService.MatchesPreview(inventory, inventory));
+        Assert.False(RecoveryService.MatchesPreview(inventory, inventory with { Items = [item, item] }));
+        Assert.False(RecoveryService.MatchesPreview(inventory with { Items = [item, item] }, inventory));
+    }
+
+    [Fact]
     public async Task NuGetRemovesOnlyUnchangedReviewedFiles()
     {
         var cache = Directory.CreateDirectory(Path.Join(temporary, "v3-cache")).FullName;
@@ -398,9 +427,11 @@ public sealed class RecoveryTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal("docker-local", request.RequestUri?.Host);
+            var payload = response(request);
+            if (payload is HttpResponseMessage message) return Task.FromResult(message);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(JsonSerializer.Serialize(response(request)))
+                Content = new StringContent(JsonSerializer.Serialize(payload))
             });
         }
     }

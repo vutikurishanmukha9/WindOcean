@@ -57,7 +57,8 @@ internal static class ToolStorageAttribution
             evidence is not ("%USERPROFILE%" or "%LOCALAPPDATA%" or "Known location")
             ? "Medium" : "High";
         return new(null, rule.Component, confidence, $"{evidence} · recognized {rule.Component.ToLowerInvariant()} location: {root}",
-            VerifiedPriority) { Root = root, Layout = rule.Layout };
+            VerifiedPriority)
+        { Root = root, Layout = rule.Layout };
     }
 
     internal static Ownership? MatchDiscoveredDirectory(string app, string directory) => app switch
@@ -67,7 +68,7 @@ internal static class ToolStorageAttribution
         "pnpm" when Attribution.CleanPath(directory) is not null && IsLocalDirectory(directory) &&
             (IsPnpmVersion(directory) || Children(directory, true).Any(IsPnpmVersion)) =>
             new("pnpm", "Package store cache", "Medium", $"Recognized pnpm store layout: {directory}", VerifiedPriority)
-                { Root = directory, Layout = "pnpm-store" },
+            { Root = directory, Layout = "pnpm-store" },
         _ => null
     };
 
@@ -76,7 +77,7 @@ internal static class ToolStorageAttribution
         var parent = Path.GetDirectoryName(target);
         return parent is not null && HasFile(parent, "Cargo.toml") && IsCargoTarget(target)
             ? new("cargo", "Build outputs", "High", $"Cargo.toml and Cargo build layout: {target}", VerifiedPriority)
-                { Root = target, Layout = "cargo-target" }
+            { Root = target, Layout = "cargo-target" }
             : null;
     }
 
@@ -87,7 +88,7 @@ internal static class ToolStorageAttribution
             HasFile(parent, @"comfy\model_management.py") &&
             HasFile(parent, "folder_paths.py") && HasComfyModels(models)
             ? new("comfyui", "Model library data", "High", $"ComfyUI installation and model folders: {models}", VerifiedPriority)
-                { Root = models, Layout = "comfy-models" }
+            { Root = models, Layout = "comfy-models" }
             : null;
     }
 
@@ -145,17 +146,26 @@ internal static class ToolStorageAttribution
         _ => null
     };
 
-    private static string? Expand(string pattern, Func<string, string?> environment)
+    internal static string? Expand(string pattern, Func<string, string?> environment)
     {
-        if (!pattern.StartsWith('%')) return pattern;
-        var end = pattern.IndexOf('%', 1);
-        if (end < 2 || environment(pattern[1..end]) is not { Length: > 0 } value) return null;
-        value = value.Trim().Trim('"');
-        if (!Path.IsPathFullyQualified(value) || value.StartsWith(@"\\", StringComparison.Ordinal)) return null;
-        return Path.Join(value, pattern[(end + 1)..].TrimStart('\\', '/'));
+        if (!pattern.Contains('%')) return pattern;
+        var expanded = new System.Text.StringBuilder();
+        var offset = 0;
+        for (var start = pattern.IndexOf('%'); start >= 0; start = pattern.IndexOf('%', offset))
+        {
+            var end = pattern.IndexOf('%', start + 1);
+            if (end <= start + 1 || environment(pattern[(start + 1)..end]) is not { } variable) return null;
+            var value = variable.Trim().Trim('"');
+            if (value.Length == 0 || (start == 0 && (!Path.IsPathFullyQualified(value) || value.StartsWith(@"\\", StringComparison.Ordinal))))
+                return null;
+            expanded.Append(pattern, offset, start - offset).Append(value);
+            offset = end + 1;
+            if ((value.EndsWith('\\') || value.EndsWith('/')) && offset < pattern.Length && pattern[offset] is '\\' or '/') offset++;
+        }
+        return expanded.Append(pattern, offset, pattern.Length - offset).ToString();
     }
 
-    private static bool IsEnvironmentRoot(string pattern) => pattern.StartsWith('%') && pattern.EndsWith('%');
+    private static bool IsEnvironmentRoot(string pattern) => pattern.StartsWith('%') && pattern.IndexOf('%', 1) == pattern.Length - 1;
 
     private static string? ReadSetting(string filename, string property)
     {
@@ -234,7 +244,7 @@ internal static class ToolStorageAttribution
     {
         var name = Path.GetFileName(path);
         return name is "modules-2" or "jars-9" or "build-cache-1" ||
-            char.IsAsciiDigit(name[0]) && (HasDirectory(path, "fileHashes") || HasDirectory(path, "transforms"));
+            name.Length > 0 && char.IsAsciiDigit(name[0]) && (HasDirectory(path, "fileHashes") || HasDirectory(path, "transforms"));
     }
 
     private static bool IsPnpmVersion(string path) => HasDirectory(path, "files") &&

@@ -8,6 +8,13 @@ namespace Windocean;
 [SupportedOSPlatform("windows")]
 public static class WindowsStorage
 {
+    internal static void SelectInExplorer(string path)
+    {
+        Marshal.ThrowExceptionForHR(SHParseDisplayName(path, IntPtr.Zero, out var item, 0, IntPtr.Zero));
+        try { Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0)); }
+        finally { Marshal.FreeCoTaskMem(item); }
+    }
+
     public static IReadOnlyList<DriveSummary> Drives(bool includeOtherLocal = false) => DriveInfo.GetDrives()
         .Where(d => d.DriveType == DriveType.Fixed ||
             (includeOtherLocal && d.DriveType is DriveType.Removable or DriveType.Ram))
@@ -280,7 +287,7 @@ public static class WindowsStorage
         FileAttributes.System | FileAttributes.ReadOnly;
 
     internal static bool CanRecycleScannedFile(StorageEntry file) => file is
-        { Kind: "file", Identity.Length: > 0, ModifiedTicks: > 0, CloudState: 0, UnmeasuredFiles: 0 } &&
+    { Kind: "file", Identity.Length: > 0, ModifiedTicks: > 0, CloudState: 0, UnmeasuredFiles: 0 } &&
         ((FileAttributes)file.Attributes & ProtectedFileAttributes) == 0 && !VirtualDiskDiscovery.IsDisk(file.Path);
 
     internal static void ValidateRecycleTarget(ScanScope scope, StorageEntry file, string dataDirectory)
@@ -590,40 +597,59 @@ public static class WindowsStorage
     private static extern bool GetFileInformationByName(string path, int informationClass, out BasicStat info, uint size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
         uint disposition, uint flags, IntPtr template);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder volume, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetBasicInfo(SafeFileHandle handle, int kind, out BasicInfo info, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetAttributeTagInfo(SafeFileHandle handle, int kind, out AttributeTagInfo info, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetStandardInfo(SafeFileHandle handle, int kind, out StandardInfo info, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetCompressionInfo(SafeFileHandle handle, int kind, out CompressionInfo info, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetIdentity(SafeFileHandle handle, int kind, out NativeIdentity info, uint size);
 
     [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref byte info, uint size);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out LegacyIdentity info);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int SHParseDisplayName(string name, IntPtr context, out IntPtr item, uint mask, IntPtr attributes);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr item, uint count, IntPtr children, uint flags);
 }

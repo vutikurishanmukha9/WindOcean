@@ -49,7 +49,8 @@ internal static partial class WindowsRecycleBin
         {
             try { completion.SetResult(operation()); }
             catch (Exception ex) { completion.SetException(ex); }
-        }) { IsBackground = true, Name = "WindOcean Recycle Bin" };
+        })
+        { IsBackground = true, Name = "WindOcean Recycle Bin" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return completion.Task;
