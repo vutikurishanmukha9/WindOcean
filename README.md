@@ -8,9 +8,14 @@ WindOcean Clean is a native, offline storage analyzer. It measures accessible fi
 
 ## Microsoft Store
 
-**[Get WindOcean Clean from the Microsoft Store](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-us&gl=US)** · [India Store listing](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-in&gl=IN)
+**[WindOcean Clean on the Microsoft Store](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-us&gl=US)** · [India Store listing](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-in&gl=IN)
 
-The Microsoft Store edition is free for Windows 11 x64 and published by **Six Faces**. Open the Store listing and select **Get** or **Download**.
+**Six Faces** publishes WindOcean Clean for Windows 11 x64 on the Microsoft Store. Microsoft Store manages updates for this edition.
+
+### In development for Windows
+
+- **Recycle Bin** lists items still in the Windows Recycle Bin. Search by name or original location, sort by size or deletion date, and request that Windows restore the selected item.
+- **Settings → App updates** shows the installed version and opens WindOcean Clean’s Microsoft Store listing.
 
 ## Windows
 
@@ -20,15 +25,13 @@ To build and launch the Windows desktop app from source, use PowerShell 7 and th
 .\scripts\Start-Windocean.ps1
 ~~~
 
-Choose a drive or folder and select **Scan**. **Files and folders** opens with the largest individual files ranked by allocated size. In **Overview**, select a treemap folder to drill down or a file tile to locate it in the list. Select an eligible file and choose **Delete file…** to permanently delete it after confirmation. Scan the same scope again to refresh the storage totals. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
+Choose a drive or folder and select **Scan**. **Files and folders** opens with the largest individual files ranked by allocated size. In **Overview**, select a treemap folder to drill down or a file tile to locate it in the list. Scan the same scope again to refresh the storage totals. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
 
 Open **What changed** after a comparable scan to see changes by application, folder, and tracked project. Select a group to inspect the paths behind it. Add tracked project folders in **Settings**. Comparable whole-volume scans show the change in used space alongside the indexed change and the unexplained difference.
 
 Open **Recovery**, choose Docker build cache or NuGet HTTP cache, and select **Preview**. Review the items and approve removal to run the action. WindOcean measures the cache and Windows free space again and saves both results in the **Timeline**. Docker recovery uses the local Docker Desktop Linux engine and supports up to 200 private, unused build-cache records per preview. Docker's cache measurement is inside its Linux engine. WindOcean displays the observed Windows drive change separately. NuGet recovery uses the standard local HTTP cache.
 
 Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The Microsoft Store edition encrypts the local scan index, and Windows protects the encryption key for the current user. **Settings → Local index folder** shows the index location. The standalone Windows build uses **%LOCALAPPDATA%\Windocean Clean\storage.sqlite** by default. Set **WINDOCEAN_DATA_DIRECTORY** before launching that build to use a different folder.
-
-The Microsoft Store manages updates for the Store edition. The standalone Windows build checks GitHub for a newer stable release at startup and shows a dismissible notice when one is available. **View update** opens the official release page. In **Settings**, you can turn off startup checks or select **Check for updates** at any time.
 
 ~~~powershell
 dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
@@ -91,6 +94,6 @@ The separate download site uses sample data. Run **npm ci** and **npm run dev** 
 
 Scanning is read-only. Windows recovery requires a separate preview and confirmation. Duplicate hashing, process monitoring, forecasting, and the local assistant are later roadmap phases. See the [desktop privacy and accounting notes](shared/docs/desktop-privacy.md) for the storage and release boundaries.
 
-## License
+## Font licenses
 
-WindOcean Clean is released under the [MIT License](LICENSE). The demo includes [separate font licenses](frontend/public/licenses/).
+The browser demo includes [font licenses](frontend/public/licenses/).
