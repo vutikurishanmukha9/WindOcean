@@ -7,8 +7,7 @@ Apply as the repository maintainer. The Foundation reviews each project. Its sig
 | Application detail | Windocean Clean |
 | --- | --- |
 | Source code | [WindOcean on GitHub](https://github.com/vutikurishanmukha9/WindOcean) |
-| Open-source license | [MIT](../../LICENSE) |
-| Existing release | [Windocean Clean v0.2.1 for Windows 11 x64](https://github.com/vutikurishanmukha9/WindOcean/releases/tag/v0.2.1) |
+| Existing releases | [WindOcean Clean releases](https://github.com/vutikurishanmukha9/WindOcean/releases) |
 | Artifact to sign | `Windocean.exe`, built on GitHub-hosted Windows runners from the tagged source |
 | Description | A native, offline Windows storage analyzer that finds large files, attributes disk usage to installed applications, and compares scans. |
 | Maintainer | [Shanmukh](https://github.com/vutikurishanmukha9) |

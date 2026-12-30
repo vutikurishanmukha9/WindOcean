@@ -2,7 +2,6 @@
 param(
     [string]$Dotnet = 'dotnet',
     [string]$InnoCompiler,
-    [string]$InnoSignCommand,
     [string]$SignTool = 'signtool.exe',
     [string]$CertificateThumbprint,
     [string]$TimestampUrl,
@@ -21,11 +20,13 @@ $compiler = if ($InnoCompiler) {
 } else {
     (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 }
-if ($InnoSignCommand -and !$compiler) { throw 'Inno Setup is required when signing the Windows installer.' }
-if ($RequireSigned -and (!$compiler -or !$InnoSignCommand)) {
-    throw 'A signed download release requires Inno Setup and its signing command.'
+if ($RequireSigned -and !$compiler) {
+    throw 'A signed download release requires Inno Setup.'
 }
-if ($InnoSignCommand) { $null = Get-Command $SignTool -ErrorAction Stop }
+if ($compiler -and $CertificateThumbprint) {
+    $SignTool = (Get-Command $SignTool -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    if ([IO.Path]::GetExtension($SignTool) -ine '.exe') { throw 'Use a SignTool executable to sign the installer.' }
+}
 
 New-Item -Path $artifacts -ItemType Directory -Force | Out-Null
 $artifacts = (Resolve-Path -LiteralPath $artifacts).Path
@@ -45,11 +46,16 @@ try {
         $installerName = "Windocean-Clean-$version-win-x64-setup"
         $installer = Join-Path $projectRoot 'installer/Windocean.iss'
         $signing = @()
-        if ($InnoSignCommand) { $signing = @('/DReleaseSigning', "/SWindoceanRelease=$InnoSignCommand") }
+        if ($CertificateThumbprint) {
+            $quotedTool = '$q' + $SignTool.Replace('$', '$$') + '$q'
+            $quotedTimestamp = '$q' + ([uri]$TimestampUrl).AbsoluteUri.Replace('$', '$$') + '$q'
+            $command = "$quotedTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $quotedTimestamp /td SHA256 " + '$f'
+            $signing = @('/DReleaseSigning', "/SWindoceanRelease=$command")
+        }
         & $compiler "/DPayloadDirectory=$payload" "/DReleaseVersion=$version" "/O$staging" "/F$installerName" @signing $installer
         if ($LASTEXITCODE -ne 0) { throw 'The Windows installer could not be compiled.' }
         $files['installer'] = Join-Path $staging "$installerName.exe"
-        if ($InnoSignCommand) {
+        if ($CertificateThumbprint) {
             & $SignTool verify /pa /tw $files['installer']
             if ($LASTEXITCODE -ne 0) { throw 'Windows installer signature or timestamp verification failed.' }
         }
@@ -73,7 +79,7 @@ try {
     finally { Pop-Location }
 
     $downloads = Join-Path $frontend 'dist/downloads'
-    New-Item -Path $downloads -ItemType Directory | Out-Null
+    New-Item -Path $downloads -ItemType Directory -Force | Out-Null
     $packages = foreach ($kind in $files.Keys) {
         $file = Get-Item -LiteralPath $files[$kind]
         Copy-Item -LiteralPath $file.FullName -Destination $downloads

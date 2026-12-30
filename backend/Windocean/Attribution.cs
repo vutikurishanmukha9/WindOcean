@@ -8,20 +8,25 @@ using Microsoft.Win32;
 
 namespace Windocean;
 
-public sealed record PathRule(string Path, string Component);
+public sealed record PathRule(string Path, string Component, string? Layout = null, string? Setting = null,
+    string? Subdirectory = null);
 public sealed record AppRule(string Id, string Name, string Publisher, string[] RegistryNames, PathRule[] Paths);
-public sealed record Ownership(string? ApplicationId, string Component, string Confidence, string Evidence, int Priority);
+public sealed record Ownership(string? ApplicationId, string Component, string Confidence, string Evidence, int Priority)
+{
+    internal string? Layout { get; init; }
+    internal string? Root { get; init; }
+}
 
 [SupportedOSPlatform("windows")]
 public sealed class Attribution
 {
-    private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    private static readonly string LocalData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    private static readonly string RoamingData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    private static readonly string Profile = ResolveDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+    private static readonly string LocalData = ResolveDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    private static readonly string RoamingData = ResolveDirectory(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
     private static readonly HashSet<string> BroadFolders = new(StringComparer.OrdinalIgnoreCase)
         { "Program Files", "Program Files (x86)", "ProgramData", "Users", "Windows", @"Windows\System32", @"Windows\SysWOW64", @"Windows\Installer" };
     private static readonly HashSet<string> DeveloperFolders = new(StringComparer.OrdinalIgnoreCase)
-        { "node_modules", ".git", ".venv", "venv", ".cargo", "target", ".next", "__pycache__" };
+        { "node_modules", ".git", ".venv", "venv", ".cargo", ".next", "__pycache__" };
     private static readonly Regex DisplayIconPath = new(
         """^(?:"([^"]+\.(?:exe|dll|ico))"|([^"]+?\.(?:exe|dll|ico)))(?:\s*,\s*-?\d+)?$""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -30,24 +35,27 @@ public sealed class Attribution
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly Dictionary<string, Ownership> matches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ApplicationInfo> applications = new();
+    private readonly AppRule? cargo;
+    private readonly AppRule? comfy;
+    private readonly AppRule? pnpm;
     private readonly string windows;
     private readonly string profile;
     private readonly string temp;
     private readonly string windowsTemp;
     private readonly string appData;
-    private readonly string packages;
 
     public IEnumerable<ApplicationInfo> Applications => applications.Values;
     public string RuleVersion { get; }
 
-    public Attribution(string? rulesDirectory)
+    public Attribution(string? rulesDirectory) : this(rulesDirectory, Environment.GetEnvironmentVariable) { }
+
+    internal Attribution(string? rulesDirectory, Func<string, string?> environment)
     {
-        windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        windows = ResolveDirectory(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         profile = Profile;
-        temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
-        windowsTemp = Path.Join(windows, "Temp");
-        appData = Path.Join(profile, "AppData");
-        packages = Path.Join(LocalData, "Packages");
+        temp = ResolveDirectory(Path.GetTempPath());
+        windowsTemp = ResolveDirectory(Path.Join(windows, "Temp"));
+        appData = ResolveDirectory(Path.Join(profile, "AppData"));
 
         var rules = new List<AppRule>();
         using var version = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -92,12 +100,24 @@ public sealed class Attribution
                 Trace.TraceWarning("Windocean skipped attribution rules in {0}: {1}", filename, ex.Message);
             }
         }
-        RuleVersion = "windows-3-" + Convert.ToHexString(version.GetHashAndReset())[..12].ToLowerInvariant();
+        RuleVersion = "windows-5-" + Convert.ToHexString(version.GetHashAndReset())[..12].ToLowerInvariant();
+        cargo = rules.Find(rule => rule.Id == "cargo");
+        comfy = rules.Find(rule => rule.Id == "comfyui");
+        pnpm = rules.Find(rule => rule.Id == "pnpm");
 
         foreach (var rule in rules)
         {
             foreach (var item in rule.Paths)
             {
+                if (item.Layout is not null)
+                {
+                    if (ToolStorageAttribution.Match(item, environment) is { Root: { } root } match)
+                    {
+                        applications.TryAdd(rule.Id, new(rule.Id, rule.Name, rule.Publisher, "Storage rules"));
+                        Add(root, match with { ApplicationId = rule.Id });
+                    }
+                    continue;
+                }
                 foreach (var path in RuleDirectories(Environment.ExpandEnvironmentVariables(item.Path)))
                 {
                     applications.TryAdd(rule.Id, new(rule.Id, rule.Name, rule.Publisher, "Known paths"));
@@ -160,14 +180,26 @@ public sealed class Attribution
             matches[path] = owner;
             return;
         }
-        if (previous.Priority == owner.Priority && previous.ApplicationId != owner.ApplicationId)
+        if (previous.Priority == owner.Priority && (previous.ApplicationId != owner.ApplicationId ||
+            previous.Layout is not null && owner.Layout is not null && previous.Component != owner.Component))
             matches[path] = new(null, "Shared", "Ambiguous", $"Multiple apps claim {path}", owner.Priority);
     }
 
     public Ownership? Owner(string directory, Ownership? inherited)
     {
-        return matches.TryGetValue(directory, out var owner) && (inherited is null || owner.Priority >= inherited.Priority)
-            ? owner : inherited;
+        if (!matches.TryGetValue(directory, out var owner))
+        {
+            var name = Path.GetFileName(directory.AsSpan());
+            var rule = name.Equals("target", StringComparison.OrdinalIgnoreCase) ? cargo :
+                name.Equals("models", StringComparison.OrdinalIgnoreCase) ? comfy :
+                name.Equals(".pnpm-store", StringComparison.OrdinalIgnoreCase) ? pnpm : null;
+            if (rule is not null)
+            {
+                owner = ToolStorageAttribution.MatchDiscoveredDirectory(rule.Id, directory);
+                if (owner is not null) applications.TryAdd(rule.Id, new(rule.Id, rule.Name, rule.Publisher, "Storage rules"));
+            }
+        }
+        return owner is not null && (inherited is null || owner.Priority >= inherited.Priority) ? owner : inherited;
     }
 
     public Ownership? ScopeOwner(string root)
@@ -182,6 +214,7 @@ public sealed class Attribution
     public string DirectoryCategory(string path, string name, Ownership? owner, string inherited)
     {
         if (owner?.Component == "Shared") return "Shared files";
+        if (ToolStorageAttribution.Category(owner) is { } toolCategory) return toolCategory;
         if (owner?.Component == "Cache" || Within(path, temp) || Within(path, windowsTemp))
             return "Caches & temporary";
         if (owner?.Component is "Developer data" or "Extensions" || DeveloperFolders.Contains(name))
@@ -196,9 +229,21 @@ public sealed class Attribution
         return inherited;
     }
 
-    public string FileCategory(string path, string name, string inherited) =>
-        inherited != "Caches & temporary" && name.EndsWith(".vhdx", StringComparison.OrdinalIgnoreCase) && Within(path, packages)
-            ? "Developer storage" : inherited;
+    public string FileCategory(string path, string name, string inherited, Ownership? owner = null) =>
+        VirtualDiskDiscovery.IsDisk(name) ? VirtualDiskDiscovery.Category : ToolStorageAttribution.Category(owner) ?? inherited;
+
+    internal Ownership? VirtualDiskOwner(VirtualDiskRegistration? disk)
+    {
+        var application = disk?.Owner switch
+        {
+            VirtualDiskDiscovery.Docker => new ApplicationInfo("docker", "Docker Desktop", "Docker", "Virtual disk discovery"),
+            VirtualDiskDiscovery.Wsl => new ApplicationInfo("wsl", "Windows Subsystem for Linux", "Microsoft", "Virtual disk discovery"),
+            _ => null
+        };
+        if (application is null || disk is null) return null;
+        applications.TryAdd(application.Id, application);
+        return new(application.Id, "Virtual disk", disk.Expected ? "High" : "Medium", disk.Source, 3);
+    }
 
     private static bool Within(string path, string root) => root.Length > 0 &&
         path.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
@@ -217,41 +262,61 @@ public sealed class Attribution
 
     private static IEnumerable<string> RuleDirectories(string pattern)
     {
-        var wildcard = pattern.IndexOf('*');
-        if (wildcard < 0)
-        {
-            var path = CleanPath(pattern);
-            if (path is not null && Directory.Exists(path)) yield return path;
-            yield break;
-        }
-        if (wildcard == 0 || pattern[wildcard - 1] != '\\' ||
-            (wildcard + 1 < pattern.Length && pattern[wildcard + 1] != '\\') ||
-            CleanPath(pattern[..wildcard]) is not { } parent) yield break;
+        const int maxWildcardDepth = 3;
+        var directoriesLeft = 1000;
+        return Expand(pattern, maxWildcardDepth);
 
-        string[] children;
-        try
+        IEnumerable<string> Expand(string pattern, int wildcardDepth)
         {
-            children = Directory.GetDirectories(parent, "*", new EnumerationOptions
+            var wildcard = pattern.IndexOf('*');
+            if (wildcard < 0)
             {
-                IgnoreInaccessible = true,
-                AttributesToSkip = WindowsStorage.SkippedAttributes
-            });
-        }
-        catch (Exception ex) when (IsPathError(ex)) { yield break; }
+                var path = CleanPath(pattern);
+                if (path is not null && Directory.Exists(path)) yield return path;
+                yield break;
+            }
+            if (wildcardDepth == 0 || directoriesLeft == 0 || wildcard == 0 || pattern[wildcard - 1] != '\\' ||
+                (wildcard + 1 < pattern.Length && pattern[wildcard + 1] != '\\') ||
+                CleanPath(pattern[..wildcard]) is not { } parent) yield break;
 
-        foreach (var child in children)
-            foreach (var path in RuleDirectories(child + pattern[(wildcard + 1)..])) yield return path;
+            string[] children;
+            try
+            {
+                children = Directory.EnumerateDirectories(parent, "*", new EnumerationOptions
+                {
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = WindowsStorage.SkippedAttributes
+                }).Take(directoriesLeft).ToArray();
+            }
+            catch (Exception ex) when (IsPathError(ex)) { yield break; }
+
+            foreach (var child in children)
+            {
+                if (directoriesLeft == 0) yield break;
+                directoriesLeft--;
+                foreach (var path in Expand(child + pattern[(wildcard + 1)..], wildcardDepth - 1)) yield return path;
+            }
+        }
     }
 
-    private static bool IsPathError(Exception ex) => ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+    private static string ResolveDirectory(string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) return path;
+        var normalized = Path.TrimEndingDirectorySeparator(path);
+        try { return WindowsStorage.ResolveRecoveryDirectory(normalized); }
+        catch (Exception ex) when (IsPathError(ex)) { return normalized; }
+    }
 
-    private static string? CleanPath(string value)
+    internal static bool IsPathError(Exception ex) => ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+
+    internal static string? CleanPath(string value)
     {
         try
         {
             value = value.Trim().Trim('"');
             if (!Path.IsPathFullyQualified(value) || value.StartsWith(@"\\", StringComparison.Ordinal)) return null;
             var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return null;
             var root = Path.GetPathRoot(path)!;
             return path.Length == root.Length || BroadFolders.Contains(path[root.Length..]) ||
                 path.Equals(Profile, StringComparison.OrdinalIgnoreCase) || path.Equals(RoamingData, StringComparison.OrdinalIgnoreCase) ||

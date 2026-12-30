@@ -8,7 +8,9 @@
       { "path": "%LOCALAPPDATA%\\Google\\Chrome\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data", "component": "Profiles" },
       { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache", "component": "Cache" },
-      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Service Worker\\CacheStorage", "component": "Cache" }
     ]
   },
   {
@@ -16,9 +18,12 @@
     "registryNames": ["Microsoft Edge"],
     "paths": [
       { "path": "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application", "component": "Installation" },
+      { "path": "%ProgramFiles%\\Microsoft\\Edge\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data", "component": "Profiles" },
       { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "component": "Cache" },
-      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Service Worker\\CacheStorage", "component": "Cache" }
     ]
   },
   {
@@ -41,7 +46,9 @@
       { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application", "component": "Installation" },
       { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data", "component": "Profiles" },
       { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache", "component": "Cache" },
-      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache", "component": "Cache" }
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache", "component": "Cache" },
+      { "path": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Service Worker\\CacheStorage", "component": "Cache" }
     ]
   },
   {
@@ -49,6 +56,8 @@
     "registryNames": ["Opera", "Opera Stable"],
     "paths": [
       { "path": "%LOCALAPPDATA%\\Programs\\Opera", "component": "Installation" },
+      { "path": "%ProgramFiles%\\Opera", "component": "Installation" },
+      { "path": "%ProgramFiles(x86)%\\Opera", "component": "Installation" },
       { "path": "%APPDATA%\\Opera Software\\Opera Stable", "component": "Profiles" },
       { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache", "component": "Cache" },
       { "path": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache", "component": "Cache" }

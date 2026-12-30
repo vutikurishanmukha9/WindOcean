@@ -135,5 +135,9 @@ public sealed partial class ScanStore
     }
 
     private sealed record ComparisonTotals(string? PreviousFinishedAt, string? Limitation,
-        long NetAllocatedBytes, long? VolumeUsedChange);
+        long NetAllocatedBytes, long? VolumeUsedChange)
+    {
+        // SQLite reports a NULL CASE result without an integer type. Let Dapper map the nullable property.
+        public ComparisonTotals() : this(null, null, 0, null) { }
+    }
 }

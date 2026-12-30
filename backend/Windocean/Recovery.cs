@@ -4,8 +4,8 @@ internal enum RecoveryTool { NuGet, Docker }
 
 internal sealed record RecoveryItem(string Id, string Label, long Bytes, string Revision);
 internal sealed record RecoveryInventory(string Target, string Identity, long TotalBytes, int Excluded,
-    int Unreadable, IReadOnlyList<RecoveryItem> Items, IReadOnlySet<string> PresentIds);
-internal sealed record RecoveryPreview(RecoveryTool Tool, string Root, string WindowsDrive, string VolumeKey,
+    int Unreadable, IReadOnlyList<RecoveryItem> Items, IReadOnlySet<string> PresentIds, int Deferred = 0);
+internal sealed record RecoveryPreview(RecoveryTool Tool, string Root, string? WindowsDrive, string? VolumeKey,
     RecoveryInventory Inventory)
 {
     public long EstimatedBytes => Inventory.Items.Sum(item => item.Bytes);
@@ -29,7 +29,10 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
     {
         var provider = Provider(tool);
         var inventory = await provider.InspectAsync(cancellation);
-        var measurementRoot = tool == RecoveryTool.NuGet ? Path.GetPathRoot(inventory.Target)! : scope.Drive.Root;
+        if (tool == RecoveryTool.Docker)
+            return new(tool, scope.Root, null, null, inventory);
+
+        var measurementRoot = Path.GetPathRoot(inventory.Target)!;
         var drive = WindowsStorage.GetScope(measurementRoot, session.DataDirectory);
         if (drive.VolumeKey is null) throw new IOException("WindOcean could not verify the Windows drive identity.");
         return new(tool, scope.Root, drive.Drive.Root, drive.VolumeKey, inventory);
@@ -43,11 +46,11 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
         if (!MatchesPreview(preview.Inventory, before))
             throw new IOException("The cache changed after the preview. Refresh it before recovering space.");
 
-        var drive = WindowsStorage.GetScope(preview.WindowsDrive, session.DataDirectory);
-        if (drive.VolumeKey != preview.VolumeKey) throw new IOException("The Windows drive changed. Create a new preview.");
+        var drive = preview.WindowsDrive is { } root ? WindowsStorage.GetScope(root, session.DataDirectory) : null;
+        if (drive?.VolumeKey != preview.VolumeKey) throw new IOException("The Windows drive changed. Create a new preview.");
         cancellation.ThrowIfCancellationRequested();
         var result = new RecoveryResult(Guid.NewGuid().ToString("N"), preview.Root, Name(preview.Tool),
-            DateTimeOffset.UtcNow.ToString("O"), null, "Running", preview.EstimatedBytes, null, preview.WindowsDrive, null,
+            DateTime.UtcNow.ToString("O"), null, "Running", preview.EstimatedBytes, null, preview.WindowsDrive, null,
             preview.Inventory.Items.Count, null, "");
         session.Store.StartRecovery(result);
         try
@@ -58,7 +61,7 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
         {
             session.Store.FinishRecovery(result with
             {
-                FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
+                FinishedAt = DateTime.UtcNow.ToString("O"),
                 State = "Unverified",
                 Detail = $"Recovery stopped unexpectedly. Some items may have been removed. {ex.Message}"
             });
@@ -70,7 +73,7 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
     }
 
     private async Task<RecoveryResult> ExecuteRecoveryAsync(IRecoveryProvider provider, RecoveryPreview preview,
-        RecoveryInventory before, ScanScope drive, RecoveryResult result, CancellationToken cancellation)
+        RecoveryInventory before, ScanScope? drive, RecoveryResult result, CancellationToken cancellation)
     {
         int? removed = null;
         string? actionIssue = null;
@@ -103,8 +106,11 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
         long? freeChange = null;
         try
         {
-            var end = WindowsStorage.GetScope(preview.WindowsDrive, session.DataDirectory);
-            if (end.VolumeKey == drive.VolumeKey) freeChange = end.Drive.FreeBytes - drive.Drive.FreeBytes;
+            if (drive is not null)
+            {
+                var end = WindowsStorage.GetScope(drive.Drive.Root, session.DataDirectory);
+                if (end.VolumeKey == drive.VolumeKey) freeChange = end.Drive.FreeBytes - drive.Drive.FreeBytes;
+            }
         }
         catch (Exception ex) when (IsRecoveryError(ex)) { }
 
@@ -113,12 +119,15 @@ internal sealed class RecoveryService(StorageSession session, Func<RecoveryTool,
             remaining > 0 ? $"{remaining:N0} reviewed item(s) were skipped or still in use." : null,
             removed is not null && remaining is not null && removed + remaining != result.SelectedItems
                 ? "The inventory also changed outside this action." : null,
-            freeChange is null ? "Windows free-space change is unavailable." : null }.OfType<string>());
+            drive is not null && freeChange is null ? "Windows free-space change is unavailable." : null }.OfType<string>());
+        var state = after is null ? "Unverified"
+            : actionIssue is not null && removed is null or 0 && remaining == result.SelectedItems ? "Failed"
+            : actionIssue is not null || removed != result.SelectedItems || remaining != 0 ||
+                (drive is not null && freeChange is null) ? "Partial" : "Verified";
         return result with
         {
-            FinishedAt = DateTimeOffset.UtcNow.ToString("O"),
-            State = after is null ? "Unverified" : actionIssue is not null || removed != result.SelectedItems ||
-                remaining != 0 || freeChange is null ? "Partial" : "Verified",
+            FinishedAt = DateTime.UtcNow.ToString("O"),
+            State = state,
             TargetChange = after is null ? null : before.TotalBytes - after.TotalBytes,
             WindowsFreeChange = freeChange,
             RemainingItems = remaining,

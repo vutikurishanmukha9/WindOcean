@@ -1,10 +1,10 @@
-import { useEffect, useEffectEvent, useRef } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { init, use } from 'echarts/core'
 import { LineChart, TreemapChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, VisualMapPiecewiseComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { storageColor } from './chart-colors'
-import { byteScale, byteUnits, size, storageShare, usedBytes, type Entry, type HistoryPoint } from './data'
+import { byteScale, byteUnits, groupTreemapEntries, size, storageShare, usedBytes, type Entry, type HistoryPoint } from './data'
 
 use([TreemapChart, LineChart, GridComponent, TooltipComponent, VisualMapPiecewiseComponent, CanvasRenderer])
 
@@ -43,14 +43,15 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
 }) {
   const host = useRef<HTMLDivElement>(null)
   const openDirectory = useEffectEvent(onDirectory)
-  const shownBytes = entries.reduce((sum, entry) => sum + entry.allocatedBytes, 0)
-  const remainder = Math.max(0, allocatedBytes - shownBytes)
-  const total = shownBytes + remainder
-  const categories = [...new Set(entries.map(entry => entry.category))].sort((a, b) => a.localeCompare(b))
+  const [pixelArea, setPixelArea] = useState(0)
+  const folders = entries.filter(entry => entry.kind === 'directory')
+  const { visible, remainder, total } = useMemo(
+    () => groupTreemapEntries(entries, allocatedBytes, pixelArea), [entries, allocatedBytes, pixelArea])
+  const categories = [...new Set(visible.map(entry => entry.category))].sort((a, b) => a.localeCompare(b))
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const tiles: Tile[] = entries.map(item => ({
+    const tiles: Tile[] = visible.map(item => ({
       id: String(item.id), kind: item.kind, category: item.category, name: item.name, value: item.allocatedBytes,
     }))
     if (remainder > 0) tiles.push({ id: 'other', kind: 'remainder', category: null, name: 'Smaller entries', value: remainder })
@@ -68,7 +69,7 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
       },
       series: [{
         type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
-        left: 0, right: 0, top: 0, bottom: 0, visibleMin: 1,
+        left: 0, right: 0, top: 0, bottom: 0, visibleMin: 0,
         label: {
           show: true, overflow: 'truncate', fontSize: 13, lineHeight: 18,
           formatter: (point: { name: string; value: number }) => `${point.name}\n${size(point.value)}`,
@@ -91,17 +92,29 @@ export function TreemapChartView({ entries, allocatedBytes, onDirectory }: {
       const tile = point.data as Tile | undefined
       if (tile?.kind === 'directory') openDirectory(Number(tile.id))
     })
-    const observer = new ResizeObserver(() => chart.resize())
+    const observer = new ResizeObserver(([measurement]) => {
+      chart.resize()
+      if (measurement) setPixelArea(measurement.contentRect.width * measurement.contentRect.height)
+    })
     observer.observe(element)
     return () => { observer.disconnect(); chart.dispose() }
-  }, [entries, remainder, total])
-  return <figure className="treemap-figure">
-    <div className="chart treemap-chart" ref={host} role="img" aria-label="Treemap showing the largest files and folders by allocated size and storage category" />
+  }, [visible, remainder, total])
+  return <><figure className="treemap-figure">
+    <div className="chart treemap-chart" ref={host} role="img"
+      aria-label={folders.length > 0 ? "Treemap by allocated size. Use Browse folders in this treemap for keyboard navigation." :
+        "Treemap showing files by allocated size and storage category"} />
     <figcaption className="chart-key">
       {categories.map(category => <span key={category}><i aria-hidden="true" style={{ background: `var(${storageColor(category)})` }} />{category}</span>)}
       {remainder > 0 && <span><i aria-hidden="true" style={{ background: `var(${remainderColor})` }} />Smaller entries combined</span>}
     </figcaption>
   </figure>
+    {folders.length > 0 && <details>
+      <summary>Browse folders in this treemap</summary>
+      <ul>{folders.map(folder => <li key={folder.id}>
+        <button className="file-link" onClick={() => onDirectory(folder.id)}>{folder.name}</button> · {size(folder.allocatedBytes)}
+      </li>)}</ul>
+    </details>}
+  </>
 }
 
 export function HistoryChart({ points }: { points: HistoryPoint[] }) {
@@ -109,13 +122,20 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const data = points.map(point => [Date.parse(point.finishedAt), usedBytes(point)] as const)
-      .filter(([timestamp]) => Number.isFinite(timestamp))
-      .sort(([a], [b]) => a - b)
+    const readings = new Map<number, number>()
+    for (const point of points) {
+      const timestamp = Date.parse(point.finishedAt)
+      const bytes = usedBytes(point)
+      if (Number.isFinite(timestamp) && Number.isFinite(bytes)) readings.set(timestamp, bytes)
+    }
+    const data = [...readings].sort(([a], [b]) => a - b)
     if (data.length === 0) return
-    const amounts = data.map(([, bytes]) => bytes)
-    const low = Math.min(...amounts)
-    const high = Math.max(...amounts)
+    let low = data[0][1]
+    let high = low
+    for (const [, bytes] of data) {
+      low = Math.min(low, bytes)
+      high = Math.max(high, bytes)
+    }
     const span = high - low || Math.max(high / 100, 4)
     const power = byteScale(high)
     const unit = 1000 ** power
@@ -176,7 +196,7 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
       series: [{
         name: 'Used storage', type: 'line', data,
         lineStyle: { width: 3 }, itemStyle: { color: seriesColor },
-        symbol: 'circle', symbolSize: 6, showSymbol: points.length <= 25,
+        symbol: 'circle', symbolSize: 6, showSymbol: data.length <= 25,
       }],
     })
     const observer = new ResizeObserver(() => chart.resize())

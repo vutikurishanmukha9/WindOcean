@@ -3,8 +3,6 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 output="$root/artifacts/macos"
-app="$output/Windocean Clean.app"
-image="$output/Windocean-Clean-macos-arm64.dmg"
 
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     printf '%s\n' 'Build this package on an Apple silicon Mac with Xcode.' >&2
@@ -23,15 +21,26 @@ fi
 
 swift build --package-path "$root/macos" --configuration release --arch arm64 --product WindoceanMac
 products="$(swift build --package-path "$root/macos" --configuration release --arch arm64 --show-bin-path)"
+mkdir -p "$output"
+work="$(mktemp -d "$output/.package-XXXXXXXX")"
+previous="$work/previous.app"
+cleanup() {
+    if [[ -e "$previous" || -L "$previous" ]]; then
+        printf 'The previous app bundle was saved at %s\n' "$previous" >&2
+    else
+        rm -rf -- "$work"
+    fi
+}
+trap cleanup EXIT
+app="$work/Windocean Clean.app"
+image="$work/Windocean-Clean-macos-arm64.dmg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$products/WindoceanMac" "$app/Contents/MacOS/WindoceanMac"
 install -m 644 "$root/macos/Info.plist" "$app/Contents/Info.plist"
-plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
-icon_work="$(mktemp -d)"
-trap 'rm -rf "$icon_work"' EXIT
-iconset="$icon_work/Windocean.iconset"
+iconset="$work/Windocean.iconset"
 mkdir "$iconset"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$root/frontend/public/apple-touch-icon.png" \
@@ -56,5 +65,23 @@ if [[ -n "${WINDOCEAN_NOTARY_PROFILE:-}" ]]; then
     xcrun notarytool submit "$image" --keychain-profile "$WINDOCEAN_NOTARY_PROFILE" --wait
     xcrun stapler staple "$image"
     xcrun stapler validate "$image"
+    spctl --assess --type open --context context:primary-signature "$image"
 fi
-printf '%s\n' "$app" "$image"
+if [[ -e "$output/Windocean Clean.app" || -L "$output/Windocean Clean.app" ]]; then
+    mv "$output/Windocean Clean.app" "$previous"
+fi
+if ! mv "$app" "$output/"; then
+    if [[ -e "$previous" || -L "$previous" ]]; then
+        mv "$previous" "$output/Windocean Clean.app"
+    fi
+    exit 1
+fi
+if ! mv -f "$image" "$output/"; then
+    mv "$output/Windocean Clean.app" "$app"
+    if [[ -e "$previous" || -L "$previous" ]]; then
+        mv "$previous" "$output/Windocean Clean.app"
+    fi
+    exit 1
+fi
+rm -rf -- "$previous"
+printf '%s\n' "$output/Windocean Clean.app" "$output/Windocean-Clean-macos-arm64.dmg"

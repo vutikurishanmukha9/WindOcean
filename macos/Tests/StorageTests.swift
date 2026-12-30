@@ -1,8 +1,64 @@
 import Foundation
-import StorageCore
+@testable import Desktop
+@testable import StorageCore
 import XCTest
 
 final class StorageTests: XCTestCase {
+    func testTreemapSkipsEmptyTilesAndPreservesTheRemainder() {
+        let empty = entry("empty", allocated: 0)
+        let folder = entry("folder", allocated: 60)
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        XCTAssertTrue(Treemap.layout(entries: [empty], indexed: 0, in: bounds).isEmpty)
+
+        let tiles = Treemap.layout(entries: [empty, folder], indexed: 100, in: bounds)
+        XCTAssertEqual(tiles.map(\.bytes), [60, 40])
+        XCTAssertEqual(tiles.compactMap(\.entry).map(\.name), ["folder"])
+        XCTAssertEqual(tiles.reduce(0) { $0 + $1.bounds.width * $1.bounds.height }, 20_000, accuracy: 0.001)
+
+        func entry(_ name: String, allocated: Int64) -> IndexedEntry {
+            IndexedEntry(path: "/" + name, parent: "/", name: name, directory: true,
+                logical: allocated, allocated: allocated, modified: nil, hidden: false, system: false,
+                owner: nil, component: nil, evidence: nil, identity: nil, hardlinked: false)
+        }
+    }
+
+    func testLegacySnapshotSearchAllowsCaseInsensitiveFolderFilter() throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = fixture.appendingPathComponent("Projects", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        try Data(repeating: 5, count: 8192).write(to: folder.appendingPathComponent("report.bin"))
+        let indexFolder = fixture.appendingPathComponent("index", isDirectory: true)
+        let index = try StorageIndex(folder: indexFolder)
+        let scope = try MacStorage.describe(fixture)
+        let scan = try index.scan(scope)
+        let db = try Database(indexFolder.appendingPathComponent("storage.sqlite"))
+        var query = FileQuery()
+        query.location = scope.root.appendingPathComponent("projects").path
+
+        try db.write("UPDATE scans SET caseSensitive = 1 WHERE id = ?", [.text(scan.id)])
+        XCTAssertTrue(try index.search(scan.id, query).isEmpty)
+        try db.write("UPDATE scans SET volume = NULL, caseSensitive = NULL WHERE id = ?", [.text(scan.id)])
+        XCTAssertEqual(try index.search(scan.id, query).map(\.name), ["report.bin"])
+    }
+
+    func testRetentionRemovesComparisonsWhoseBaselineExpired() throws {
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = fixture.appendingPathComponent("disk", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let index = try StorageIndex(folder: fixture.appendingPathComponent("index"))
+        let scope = try MacStorage.describe(folder)
+        let first = try index.scan(scope, keep: 2)
+        let second = try index.scan(scope, keep: 2)
+        XCTAssertEqual(try index.comparison(second.id)?.previousID, first.id)
+
+        let latest = try index.scan(scope, keep: 2)
+        XCTAssertEqual(try index.history(scope.root.path).map(\.id), [latest.id, second.id])
+        XCTAssertNil(try index.comparison(second.id))
+        XCTAssertEqual(try index.comparison(latest.id)?.previousID, second.id)
+    }
+
     func testHardlinkAllocationHiddenFilteringAndSnapshotRename() throws {
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let folder = fixture.appendingPathComponent("disk", isDirectory: true)

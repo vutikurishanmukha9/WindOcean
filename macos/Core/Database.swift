@@ -30,22 +30,29 @@ final class Database {
     }
 
     func write(_ sql: String, _ values: [Value] = []) throws {
-        try prepare(sql).write(values)
+        _ = try prepare(sql).write(values)
     }
 
-    func read<T>(_ sql: String, _ values: [Value] = [], decode: (Statement) -> T) throws -> [T] {
+    func read<T>(_ sql: String, _ values: [Value] = [], decode: (Statement) throws -> T) throws -> [T] {
         let statement = try prepare(sql)
         try statement.bind(values)
         var rows: [T] = []
-        while try statement.next() { rows.append(decode(statement)) }
+        while try statement.next() { rows.append(try decode(statement)) }
         return rows
     }
 
     func prepare(_ sql: String) throws -> Statement {
-        var statement: OpaquePointer?
-        try check(sqlite3_prepare_v2(handle, sql, -1, &statement, nil))
-        guard let statement else { throw StorageFailure("The storage index query was empty.") }
-        return Statement(handle, statement)
+        try sql.withCString { source in
+            var statement: OpaquePointer?
+            var tail: UnsafePointer<CChar>?
+            try check(sqlite3_prepare_v2(handle, source, -1, &statement, &tail))
+            guard let statement else { throw StorageFailure("The storage index query was empty.") }
+            if let tail, !String(cString: tail).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                sqlite3_finalize(statement)
+                throw StorageFailure("Expected a single storage index statement.")
+            }
+            return Statement(handle, statement)
+        }
     }
 
     private func check(_ code: Int32) throws {
@@ -64,13 +71,21 @@ final class Statement {
 
     deinit { sqlite3_finalize(handle) }
 
-    func write(_ values: [Value]) throws {
-        defer { sqlite3_reset(handle) }
+    @discardableResult
+    func write(_ values: [Value]) throws -> Int32 {
+        defer {
+            sqlite3_reset(handle)
+            sqlite3_clear_bindings(handle)
+        }
         try bind(values)
         _ = try next()
+        return sqlite3_changes(database)
     }
 
     func bind(_ values: [Value]) throws {
+        guard values.count == Int(sqlite3_bind_parameter_count(handle)) else {
+            throw StorageFailure("The storage index query received the wrong number of parameters.")
+        }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (position, value) in values.enumerated() {
             let index = Int32(position + 1)
@@ -95,6 +110,18 @@ final class Statement {
 
     func text(_ index: Int32) -> String? {
         sqlite3_column_text(handle, index).map { String(cString: $0) }
+    }
+
+    func requiredText(_ index: Int32) throws -> String {
+        guard let value = text(index) else { throw StorageFailure("The storage index is missing required text.") }
+        return value
+    }
+
+    func requiredDate(_ index: Int32) throws -> Date {
+        guard let value = date(index), value.timeIntervalSince1970.isFinite else {
+            throw StorageFailure("The storage index has an invalid timestamp.")
+        }
+        return value
     }
     func number(_ index: Int32) -> Int64 { sqlite3_column_int64(handle, index) }
     func optionalNumber(_ index: Int32) -> Int64? {

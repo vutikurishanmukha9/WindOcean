@@ -10,6 +10,7 @@ public struct ScanScope: Sendable, Hashable {
     public let available: Int64?
     public let wholeVolume: Bool
     public let sharedCapacity: Bool
+    let caseSensitive: Bool?
     let device: Int32
 }
 

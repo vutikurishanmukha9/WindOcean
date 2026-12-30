@@ -9,9 +9,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DistributionChannel)' == 'MicrosoftStore'">
+    <DefineConstants>$(DefineConstants);MICROSOFT_STORE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.9" />
-    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
+    <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" Condition="'$(DistributionChannel)' != 'MicrosoftStore'" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.8.0" Condition="'$(DistributionChannel)' == 'MicrosoftStore'" />
     <PackageReference Include="Dapper" Version="2.1.66" />
     <InternalsVisibleTo Include="Windocean.Tests" />
     <EmbeddedResource Include="../../rules/*.json" LogicalName="Windocean.Rules.%(Filename)%(Extension)" />
@@ -19,7 +23,8 @@
   </ItemGroup>
   <ItemGroup Condition="'$(PublishSingleFile)' != 'true'">
     <Content Include="../../rules/*.json" Link="rules/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../scripts/Open-Windocean.cmd" Link="Open-Windocean.cmd" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/Open-Windocean.cmd" Link="Open-Windocean.cmd" CopyToPublishDirectory="PreserveNewest"
+             Condition="'$(DistributionChannel)' != 'MicrosoftStore'" />
     <Content Include="../../LICENSE" Link="LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

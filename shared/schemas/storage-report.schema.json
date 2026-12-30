@@ -21,6 +21,77 @@
     "volumeTotalBytes": { "type": ["integer", "null"], "minimum": 0 },
     "volumeFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
     "unknownVolumeBytes": { "type": ["integer", "null"], "minimum": 0 },
-    "ruleVersion": { "type": ["string", "null"] }
+    "unmeasuredCloudFiles": { "type": "integer", "minimum": 0 },
+    "cloudStorage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["availability", "files", "logicalBytes", "localAllocatedBytes", "unmeasuredFiles"],
+        "properties": {
+          "availability": { "type": "string" },
+          "files": { "type": "integer", "minimum": 0 },
+          "logicalBytes": { "type": "integer", "minimum": 0 },
+          "localAllocatedBytes": { "type": ["integer", "null"], "minimum": 0 },
+          "unmeasuredFiles": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "ruleVersion": { "type": ["string", "null"] },
+    "categories": { "type": "array", "items": { "$ref": "#/$defs/category" } },
+    "applications": {
+      "type": "array",
+      "items": { "anyOf": [{ "$ref": "#/$defs/windowsApplication" }, { "$ref": "#/$defs/macApplication" }] }
+    },
+    "comparison": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/comparison" }] },
+    "changes": { "type": "array", "items": { "$ref": "#/$defs/change" } },
+    "growth": { "type": "array", "items": { "$ref": "#/$defs/growth" } },
+    "issues": { "type": ["array", "null"], "items": { "$ref": "#/$defs/issue" } },
+    "observedChange": { "type": ["integer", "null"] },
+    "comparisonNote": { "type": ["string", "null"] }
+  },
+  "$defs": {
+    "category": {
+      "type": "object", "required": ["category", "bytes"],
+      "properties": { "category": { "type": "string" }, "bytes": { "type": "integer", "minimum": 0 } }
+    },
+    "windowsApplication": {
+      "type": "object", "required": ["id", "name", "publisher", "source", "allocatedBytes", "installationBytes", "files"],
+      "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" }, "publisher": { "type": "string" },
+        "source": { "type": "string" }, "allocatedBytes": { "type": "integer", "minimum": 0 },
+        "installationBytes": { "type": "integer", "minimum": 0 }, "files": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "macApplication": {
+      "type": "object", "required": ["owner", "logical", "allocated"],
+      "properties": {
+        "owner": { "type": "string" }, "logical": { "type": "integer", "minimum": 0 },
+        "allocated": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "comparison": {
+      "type": "object", "required": ["scanId", "previousId", "added", "removed", "resized", "renamed", "netAllocatedBytes"],
+      "properties": {
+        "scanId": { "type": "string" }, "previousId": { "type": "string" }, "limitation": { "type": ["string", "null"] },
+        "added": { "type": "integer", "minimum": 0 }, "removed": { "type": "integer", "minimum": 0 },
+        "resized": { "type": "integer", "minimum": 0 }, "renamed": { "type": "integer", "minimum": 0 },
+        "netAllocatedBytes": { "type": "integer" }
+      }
+    },
+    "change": {
+      "type": "object", "required": ["kind", "allocatedChange"],
+      "properties": {
+        "kind": { "type": "string" }, "beforePath": { "type": ["string", "null"] }, "afterPath": { "type": ["string", "null"] },
+        "allocatedChange": { "type": "integer" }, "owner": { "type": ["string", "null"] }
+      }
+    },
+    "growth": {
+      "type": "object", "required": ["dimension", "label", "bytes"],
+      "properties": { "dimension": { "type": "string" }, "label": { "type": "string" }, "bytes": { "type": "integer" } }
+    },
+    "issue": {
+      "type": "object", "required": ["path", "reason"],
+      "properties": { "path": { "type": "string" }, "reason": { "type": "string" } }
+    }
   }
 }

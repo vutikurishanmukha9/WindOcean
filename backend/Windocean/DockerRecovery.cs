@@ -9,7 +9,7 @@ internal sealed class DockerRecovery(HttpMessageHandler? transport = null) : IRe
 {
     private const string EngineName = "Docker Desktop local Linux engine";
     private const string Api = "v1.47/";
-    private static readonly Regex CacheId = new("^[a-z0-9]{20,40}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex CacheId = new(@"\A[a-z0-9]{20,40}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public async Task<RecoveryInventory> InspectAsync(CancellationToken cancellation)
     {
@@ -61,17 +61,19 @@ internal sealed class DockerRecovery(HttpMessageHandler? transport = null) : IRe
         if (!usage.HasBuildCache) throw new IOException("This Docker engine did not provide individual build-cache records.");
         var rows = usage.BuildCache ?? [];
         if (rows.Any(row => row is null || row.Size is null || row.InUse is null || row.Shared is null ||
-            row.Type is null || !CacheId.IsMatch(row.ID ?? "")) ||
+            row.Type is null || string.IsNullOrWhiteSpace(row.ID)) ||
             rows.DistinctBy(row => row.ID, StringComparer.Ordinal).Count() != rows.Length)
             throw new IOException("Docker returned an incomplete build-cache inventory.");
-        var eligible = rows.Where(row => row is { Type: "regular", InUse: false, Shared: false, Size: > 0 })
+        // The inventory may include cache formats this version cannot safely select for pruning.
+        var eligible = rows.Where(row => row is { Type: "regular", InUse: false, Shared: false, Size: > 0 } &&
+            CacheId.IsMatch(row.ID!))
             .OrderByDescending(row => row.Size).ThenBy(row => row.ID, StringComparer.Ordinal).ToArray();
         var items = eligible.Take(200).Select(row => new RecoveryItem(row.ID!,
             string.IsNullOrWhiteSpace(row.Description) ? row.ID! : $"{row.Description} ({row.ID})", row.Size!.Value,
             $"{row.CreatedAt}|{row.LastUsedAt}|{row.UsageCount}")).ToArray();
         return new(EngineName, info.ID, rows.Where(row => row.Size > 0 && row.Shared == false).Sum(row => row.Size!.Value),
-            rows.Length - items.Length, rows.Count(row => row.Size < 0 && row.Shared == false), items,
-            rows.Select(row => row.ID!).ToHashSet(StringComparer.Ordinal));
+            rows.Length - eligible.Length, rows.Count(row => row.Size < 0 && row.Shared == false), items,
+            rows.Select(row => row.ID!).ToHashSet(StringComparer.Ordinal), eligible.Length - items.Length);
     }
 
     private HttpClient OpenClient() => new(transport ?? new SocketsHttpHandler

@@ -43,6 +43,23 @@ public sealed class RecoveryTests : IDisposable
     }
 
     [Fact]
+    public void NuGetRefusesACustomHttpCacheFromTheEnvironment()
+    {
+        const string variable = "NUGET_HTTP_CACHE_PATH";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, Path.Join(temporary, "custom-cache"));
+            var failure = Assert.Throws<IOException>(() => NuGetRecovery.ForCurrentUser(temporary));
+            Assert.Contains("custom HTTP cache location", failure.Message);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
+    }
+
+    [Fact]
     public async Task RecoveryPersistsVerifiedResultAndRecoversInterruptedHistory()
     {
         var index = Directory.CreateDirectory(Path.Join(temporary, "index")).FullName;
@@ -73,6 +90,7 @@ public sealed class RecoveryTests : IDisposable
         const string active = "bbbbbbbbbbbbbbbbbbbbbbbbb";
         const string shared = "ccccccccccccccccccccccccc";
         const string mount = "ddddddddddddddddddddddddd";
+        var unknownFormat = new string('e', 64);
         var posts = 0;
         using var transport = new DockerStub(request =>
         {
@@ -88,7 +106,8 @@ public sealed class RecoveryTests : IDisposable
                         new { ID = eligible, Size = 8192, Type = "regular", InUse = false, Shared = false },
                         new { ID = active, Size = 8192, Type = "regular", InUse = true, Shared = false },
                         new { ID = shared, Size = 8192, Type = "regular", InUse = false, Shared = true },
-                        new { ID = mount, Size = 8192, Type = "exec.cachemount", InUse = false, Shared = false }
+                        new { ID = mount, Size = 8192, Type = "exec.cachemount", InUse = false, Shared = false },
+                        new { ID = unknownFormat, Size = 8192, Type = "regular", InUse = false, Shared = false }
                     }
                 };
             }
@@ -105,11 +124,26 @@ public sealed class RecoveryTests : IDisposable
 
         var preview = await provider.InspectAsync(CancellationToken.None);
         Assert.Equal(eligible, Assert.Single(preview.Items).Id);
-        Assert.Equal(3, preview.Excluded);
-        Assert.Equal(4, preview.PresentIds.Count);
+        Assert.Equal(4, preview.Excluded);
+        Assert.Equal(5, preview.PresentIds.Count);
         Assert.Equal(1, await provider.RecoverAsync(preview, CancellationToken.None));
         Assert.Equal(1, posts);
         Assert.Throws<IOException>(() => DockerRecovery.PrunePath(["a.*"]));
+        Assert.Throws<IOException>(() => DockerRecovery.PrunePath([unknownFormat]));
+    }
+
+    [Fact]
+    public async Task DockerRefusesAResponseWithoutBuildCacheInventory()
+    {
+        using var transport = new DockerStub(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            return request.RequestUri!.AbsolutePath.EndsWith("/info", StringComparison.Ordinal)
+                ? new { ID = "fixture-engine", OSType = "linux" } : new { Images = Array.Empty<object>() };
+        });
+        var provider = new DockerRecovery(transport);
+        var failure = await Assert.ThrowsAsync<IOException>(() => provider.InspectAsync(CancellationToken.None));
+        Assert.Contains("did not provide individual build-cache records", failure.Message);
     }
 
     [Fact]
@@ -185,21 +219,25 @@ public sealed class RecoveryTests : IDisposable
         }
     }
 
-    [Fact]
-    public void InvestigationBreaksOutProjectEvidenceAndUnexplainedVolumeChange()
+    [Theory]
+    [InlineData(@"W:\", 1000L, 20L, 7L)]
+    [InlineData(@"W:\repo", 1000L, null, null)]
+    [InlineData(@"W:\", 2000L, null, null)]
+    public void InvestigationBreaksOutProjectEvidenceAndUnexplainedVolumeChange(
+        string root, long currentCapacity, long? volumeChange, long? unexplainedChange)
     {
         var store = new ScanStore(Path.Join(temporary, "index.sqlite"));
-        const string root = @"W:\", project = @"W:\repo", nested = @"W:\repo\inner";
+        const string project = @"W:\repo", nested = @"W:\repo\inner";
         store.SetProjectFolder(project, tracked: true);
         store.SetProjectFolder(nested, tracked: true);
-        Save("before", 10, 900);
+        Save("before", 10, 900, 1000);
         Assert.Null(store.Investigation("before").IndexedChange);
-        Save("after", 23, 880);
+        Save("after", 23, 880, currentCapacity);
 
         var result = store.Investigation("after");
         Assert.Equal(13, result.IndexedChange);
-        Assert.Equal(20, result.VolumeUsedChange);
-        Assert.Equal(7, result.UnexplainedChange);
+        Assert.Equal(volumeChange, result.VolumeUsedChange);
+        Assert.Equal(unexplainedChange, result.UnexplainedChange);
         var group = Assert.Single(result.Groups, item => item.Dimension == "Project");
         Assert.Equal(nested, group.Label);
         Assert.Equal(13, group.Bytes);
@@ -216,9 +254,9 @@ public sealed class RecoveryTests : IDisposable
         Assert.Single(store.GrowthEvidence("after", new("Project", @"w:\REPO", 13)));
         Assert.Single(store.GrowthEvidence("after", new("Folder", @"w:\REPO\INNER", 13)));
 
-        void Save(string id, long bytes, long free)
+        void Save(string id, long bytes, long free, long total)
         {
-            var drive = new DriveSummary(root, "Fixture", "NTFS", 1000, free);
+            var drive = new DriveSummary(@"W:\", "Fixture", "NTFS", total, free);
             var scan = new ScanStatus(id, root, "running", "2026-10-01T00:00:00Z", null, 0, 0, 0, 0, 0, null);
             store.CreateScoped(scan, new(drive, root, "volume-fixture"));
             store.SetScanEvidence(id, "rules-fixture", "stable");
@@ -242,10 +280,15 @@ public sealed class RecoveryTests : IDisposable
                 var dashboard = new Dashboard(new StorageSession(temporary));
                 var navigation = Assert.IsType<System.Windows.Controls.TabControl>(dashboard.FindName("Navigation"));
                 var first = Assert.IsType<System.Windows.Controls.TabItem>(navigation.Items[0]);
-                Assert.Equal("_What changed", first.Header);
+                Assert.Equal("_Overview", first.Header);
+                Assert.Same(first, navigation.SelectedItem);
                 Assert.IsType<System.Windows.Controls.DataGrid>(dashboard.FindName("InvestigationGroups"));
                 Assert.IsType<System.Windows.Controls.DataGrid>(dashboard.FindName("RecoveryHistory"));
                 Assert.False(Assert.IsType<System.Windows.Controls.Button>(dashboard.FindName("ApplyRecoveryButton")).IsEnabled);
+                navigation.SelectedItem = dashboard.FindName("AppsTab");
+                var applications = Assert.IsType<System.Windows.Controls.DataGrid>(dashboard.FindName("Applications"));
+                Assert.Same(dashboard.FindResource("DashboardDataRow"), applications.RowStyle);
+                Assert.Same(dashboard.FindResource("DashboardDataCell"), applications.CellStyle);
                 dashboard.Close();
                 finished.SetResult();
             }
@@ -255,6 +298,87 @@ public sealed class RecoveryTests : IDisposable
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         await finished.Task.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task TimelineOpensSeparateSavedScansOnTheSameLocalDate()
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                var session = new StorageSession(temporary);
+                var drive = new DriveSummary(@"F:\", "Fixture", "NTFS", 10000, 5000);
+                var leapDay = new DateTime(2024, 2, 29);
+                var march = new DateTime(2024, 3, 1);
+                Save("february", leapDay.AddHours(21), 1);
+                Save("morning", march.AddMinutes(10), 2);
+                Save("afternoon", march.AddHours(14), 3);
+                var dashboard = new Dashboard(session);
+                try
+                {
+                    T Control<T>(string name) => Assert.IsType<T>(dashboard.FindName(name));
+                    var history = Control<System.Windows.Controls.ListBox>("History");
+                    var previous = Control<System.Windows.Controls.Button>("PreviousMonthButton");
+                    var next = Control<System.Windows.Controls.Button>("NextMonthButton");
+                    var latest = Control<System.Windows.Controls.Button>("LatestScanButton");
+                    var date = Control<System.Windows.Controls.TextBlock>("CalendarSelectedDate");
+                    var days = Control<System.Windows.Controls.Primitives.UniformGrid>("CalendarDays");
+                    var facts = Control<System.Windows.Controls.TextBlock>("TimelineScanFacts");
+                    var navigation = Control<System.Windows.Controls.TabControl>("Navigation");
+                    var scans = session.Store.History(drive.Root);
+                    dashboard.SetTimelineHistory(drive.Root, scans, []);
+                    navigation.SelectedItem = Control<System.Windows.Controls.TabItem>("TimelineTab");
+
+                    Assert.Equal(march.ToString("D"), date.Text);
+                    Assert.Equal(new[] { "afternoon", "morning" }, history.Items.Cast<HistoryPoint>().Select(scan => scan.Id));
+                    Assert.Equal("afternoon", Assert.IsType<HistoryPoint>(history.SelectedItem).Id);
+                    history.SelectedIndex = 1;
+                    Assert.StartsWith("2 files", facts.Text);
+                    dashboard.SetTimelineHistory(drive.Root, scans, []);
+                    Assert.Equal("morning", Assert.IsType<HistoryPoint>(history.SelectedItem).Id);
+                    var emptyDate = march.AddDays(1);
+                    var emptyButton = days.Children.OfType<System.Windows.Controls.Button>().Single(button =>
+                        System.Windows.Automation.AutomationProperties.GetName(button).StartsWith($"{emptyDate:D},"));
+                    Click(emptyButton);
+                    Assert.Empty(history.Items);
+                    Assert.Equal(System.Windows.Visibility.Collapsed, Control<System.Windows.Controls.Border>("TimelineReport").Visibility);
+                    Click(previous);
+                    Assert.Equal(leapDay.ToString("D"), date.Text);
+                    Assert.Equal("february", Assert.IsType<HistoryPoint>(history.SelectedItem).Id);
+                    Assert.False(previous.IsEnabled);
+                    Click(next);
+                    Assert.Equal("afternoon", Assert.IsType<HistoryPoint>(history.SelectedItem).Id);
+                    Click(latest);
+                    Assert.Equal("afternoon", Assert.IsType<HistoryPoint>(history.SelectedItem).Id);
+                    dashboard.SetTimelineHistory(@"G:\", [], []);
+                    Assert.Empty(history.Items);
+                    Assert.False(latest.IsEnabled);
+                    Assert.Equal(DateTime.Today.ToString("D"), date.Text);
+                }
+                finally { dashboard.Close(); }
+                finished.SetResult();
+
+                void Save(string id, DateTime date, long files)
+                {
+                    var time = date.ToUniversalTime();
+                    var scan = new ScanStatus(id, drive.Root, "running", time.AddSeconds(-5).ToString("O"),
+                        null, files, 1, 4000, 0, 0, null);
+                    session.Store.Create(scan, drive);
+                    session.Store.Finish(scan with { Status = "completed", FinishedAt = time.ToString("O") }, drive);
+                }
+            }
+            catch (Exception ex) { finished.SetException(ex); }
+        })
+        { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        static void Click(System.Windows.Controls.Button button) =>
+            button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     }
 
     private sealed class FaultingRecovery(NuGetRecovery inner, bool unexpected = false) : IRecoveryProvider

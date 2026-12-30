@@ -1,57 +1,38 @@
-using System.Net;
-using System.Net.Http;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.ComponentModel;
+using System.Diagnostics;
 
 namespace Windocean;
 
 internal static class ReleaseUpdates
 {
-    private const string Repository = "vutikurishanmukha9/WindOcean";
-    private static readonly Uri LatestRelease = new($"https://api.github.com/repos/{Repository}/releases/latest");
-    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(8),
-        MaxResponseContentBufferSize = 512 * 1024
-    };
+    private const string StoreProductId = "9PCLKHZ3RQBS";
+    private static readonly Uri StoreApp = new($"ms-windows-store://pdp/?ProductId={StoreProductId}");
+    private static readonly Uri StoreWeb = new($"https://apps.microsoft.com/detail/{StoreProductId}");
 
-    internal static Version InstalledVersion { get; } = ReadInstalledVersion();
+    internal static Version InstalledVersion { get; } = typeof(ReleaseUpdates).Assembly.GetName().Version!;
 
-    private static Version ReadInstalledVersion()
+    internal static bool OpenMicrosoftStore(Action<Uri>? launch = null)
     {
-        var version = typeof(ReleaseUpdates).Assembly.GetName().Version!;
-        return new(version.Major, version.Minor, version.Build);
+        launch ??= Launch;
+        return TryLaunch(StoreApp, launch) || TryLaunch(StoreWeb, launch);
     }
 
-    internal static Uri ReleasePage(Version version) => new($"https://github.com/{Repository}/releases/tag/v{version.ToString(3)}");
-
-    internal static Task<Version?> GetLatestAsync(CancellationToken cancellation) => GetLatestAsync(Client, cancellation);
-
-    internal static async Task<Version?> GetLatestAsync(HttpClient client, CancellationToken cancellation)
+    private static bool TryLaunch(Uri uri, Action<Uri> launch)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, LatestRelease);
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        request.Headers.UserAgent.ParseAdd("WindoceanClean");
-        using var response = await client.SendAsync(request, cancellation).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
-        using var content = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
-        var release = await JsonSerializer.DeserializeAsync<Release>(content, cancellationToken: cancellation).ConfigureAwait(false);
-        if (release is not { Draft: false, Prerelease: false, Tag: { Length: > 1 } tag } || tag[0] != 'v' ||
-            !Version.TryParse(tag.AsSpan(1), out var version) || version.Build < 0 || version.Revision >= 0 ||
-            tag != $"v{version}" || release.Assets?.Any(asset => asset is { Name: "Windocean.exe", State: "uploaded", Size: > 0 }) != true)
-            return null;
-        return version;
+        try
+        {
+            launch(uri);
+            return true;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            Trace.TraceWarning("Could not open the Microsoft Store listing via {0}: {1}", uri.Scheme, ex.Message);
+            return false;
+        }
     }
 
-    private sealed record Release(
-        [property: JsonPropertyName("tag_name")] string? Tag,
-        [property: JsonPropertyName("draft")] bool? Draft,
-        [property: JsonPropertyName("prerelease")] bool? Prerelease,
-        [property: JsonPropertyName("assets")] Asset?[]? Assets);
-
-    private sealed record Asset(
-        [property: JsonPropertyName("name")] string? Name,
-        [property: JsonPropertyName("state")] string? State,
-        [property: JsonPropertyName("size")] long Size);
+    private static void Launch(Uri uri)
+    {
+        using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+    }
 }

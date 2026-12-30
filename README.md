@@ -10,14 +10,11 @@ WindOcean Clean is a native, offline storage analyzer. It measures accessible fi
 
 **[WindOcean Clean on the Microsoft Store](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-us&gl=US)** · [India Store listing](https://apps.microsoft.com/detail/9PCLKHZ3RQBS?hl=en-in&gl=IN)
 
-**Six Faces** publishes WindOcean Clean for Windows 11 x64 on the Microsoft Store. Microsoft Store manages updates for this edition.
-
-### In development for Windows
-
-- **Recycle Bin** lists items still in the Windows Recycle Bin. Search by name or original location, sort by size or deletion date, and request that Windows restore the selected item.
-- **Settings → App updates** shows the installed version and opens WindOcean Clean’s Microsoft Store listing.
+Six Faces publishes WindOcean Clean for Windows 11 x64 on the Microsoft Store.
 
 ## Windows
+
+The Windows source includes features planned for a future Microsoft Store update, including the Recycle Bin tab and the redesigned App updates panel.
 
 To build and launch the Windows desktop app from source, use PowerShell 7 and the .NET 10 SDK.
 
@@ -25,13 +22,21 @@ To build and launch the Windows desktop app from source, use PowerShell 7 and th
 .\scripts\Start-Windocean.ps1
 ~~~
 
-Choose a drive or folder and select **Scan**. **Files and folders** opens with the largest individual files ranked by allocated size. In **Overview**, select a treemap folder to drill down or a file tile to locate it in the list. Scan the same scope again to refresh the storage totals. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
+Choose a drive or folder and select **Scan**. **Files and folders** opens with the largest individual files ranked by allocated size. In **Overview**, select a treemap folder to drill down or a file tile to locate it in the list. Select an eligible file and choose **Move to Recycle Bin…** to review its location and allocation. Windows can restore the file from the Recycle Bin, and it may still use space on the drive. Scan the same scope again to refresh the storage totals. In **Applications**, select an app to see its measured installation and data, confidence, and evidence paths. **Coverage** lists examples of skipped or unreadable paths. Run a second scan of the same scope to see observed changes and the largest changes by owner and folder in **Timeline**. Press **Ctrl+F** to open file search.
+
+Open **Recycle Bin** to find files and folders still in the Windows Recycle Bin. You can search by name or original location, sort by size or deletion date, and request that Windows restore the selected item.
+
+Choose **Cloud files** in **Files and folders** to see supported cloud placeholders, their logical size, and measured local allocation. **Coverage** shows cloud files whose local allocation was unknown. Pick **GB** or **GiB** in **Settings → Storage units**. Reports keep the original byte counts.
+
+After scanning a drive with Windows-managed storage, open **Coverage → Windows system storage** to see which locations the scan measured and which Windows manages separately. Select a location for details and its Windows Settings shortcut when available.
 
 Open **What changed** after a comparable scan to see changes by application, folder, and tracked project. Select a group to inspect the paths behind it. Add tracked project folders in **Settings**. Comparable whole-volume scans show the change in used space alongside the indexed change and the unexplained difference.
 
 Open **Recovery**, choose Docker build cache or NuGet HTTP cache, and select **Preview**. Review the items and approve removal to run the action. WindOcean measures the cache and Windows free space again and saves both results in the **Timeline**. Docker recovery uses the local Docker Desktop Linux engine and supports up to 200 private, unused build-cache records per preview. Docker's cache measurement is inside its Linux engine. WindOcean displays the observed Windows drive change separately. NuGet recovery uses the standard local HTTP cache.
 
 Select **Export** to save JSON or CSV. The privacy prompt defaults to omitting file and folder paths. The Microsoft Store edition encrypts the local scan index, and Windows protects the encryption key for the current user. **Settings → Local index folder** shows the index location. The standalone Windows build uses **%LOCALAPPDATA%\Windocean Clean\storage.sqlite** by default. Set **WINDOCEAN_DATA_DIRECTORY** before launching that build to use a different folder.
+
+The Microsoft Store manages updates for the Store edition. In **Settings → App updates**, select **Open Microsoft Store** to open WindOcean Clean’s listing.
 
 ~~~powershell
 dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
@@ -41,7 +46,9 @@ dotnet test .\backend\Windocean.Tests\Windocean.Tests.csproj -c Release
 
 The standalone publish writes a self-contained app to **artifacts/native-win-x64**. Run **Windocean.exe** from that folder. To build an x64 MSI, install WiX 5 or newer and the matching `WixToolset.Util.wixext` extension, then run **scripts/Package-WindowsMsi.ps1**. Pass a signing certificate thumbprint and RFC 3161 timestamp URL to sign the executable and installer with SignTool. A separate **scripts/Build-DownloadPage.ps1** packages the portable ZIP and, when Inno Setup is available, the per-user setup executable for the download site.
 
-Use **-RequireSigned**, **-CertificateThumbprint**, and **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. For the download page package, also pass the compiler signing command via **-InnoSignCommand**. Use Inno Setup’s `$f` placeholder for the file to sign. The interactive uninstaller offers to remove the default local SQLite index and scan history.
+Use **-RequireSigned**, **-CertificateThumbprint**, and an HTTPS **-TimestampUrl** to produce a signed Windows release with signature and timestamp verification. The download page builder uses these settings for the Inno installer as well. The interactive uninstaller offers to remove the default local SQLite index and scan history.
+
+The MSI and EXE installers both install for the current user. Uninstall an older machine-wide MSI or the other installer edition before switching. Keep the local index when uninstalling to carry your scan history across.
 
 Run `./scripts/Publish-Windocean.ps1 -SingleFile` to build the standalone executable in `artifacts/single-win-x64`. To publish a signed release after v0.2.3, configure signing and push a stable version tag that matches `frontend/package.json` at the tagged commit. The Windows workflow publishes the executable and its SHA-256 checksum after signing approval, signature verification, and a smoke test.
 
@@ -80,6 +87,8 @@ Windows ownership uses uninstall registry locations and versioned path rules. ma
 ## Browser demo
 
 The separate download site uses sample data. Run **npm ci** and **npm run dev** from **frontend** to try the demo in a browser.
+
+The production build emits `_headers` for static hosts that support it. If your host uses another format, apply the same response headers in its configuration.
 
 ## Project layout
 

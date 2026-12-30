@@ -7,6 +7,7 @@
       { "path": "%ProgramFiles%\\Microsoft VS Code", "component": "Installation" },
       { "path": "%APPDATA%\\Code", "component": "Application data" },
       { "path": "%APPDATA%\\Code\\Cache", "component": "Cache" },
+      { "path": "%APPDATA%\\Code\\CachedData", "component": "Cache" },
       { "path": "%APPDATA%\\Code\\CachedExtensionVSIXs", "component": "Cache" },
       { "path": "%APPDATA%\\Code\\User\\workspaceStorage", "component": "Workspace storage" },
       { "path": "%APPDATA%\\Code\\logs", "component": "Logs" },
@@ -28,13 +29,21 @@
     "registryNames": ["Node.js"],
     "paths": [
       { "path": "%ProgramFiles%\\nodejs", "component": "Installation" },
+      { "path": "%ProgramFiles(x86)%\\nodejs", "component": "Installation" },
+      { "path": "%APPDATA%\\npm", "component": "Developer data" },
       { "path": "%LOCALAPPDATA%\\npm-cache", "component": "Cache" }
     ]
   },
   {
     "id": "gradle", "name": "Gradle", "publisher": "Gradle",
     "registryNames": [],
-    "paths": [{ "path": "%USERPROFILE%\\.gradle", "component": "Developer data" }]
+    "paths": [
+      { "path": "%USERPROFILE%\\.gradle", "component": "Developer data" },
+      { "path": "%USERPROFILE%\\.gradle\\caches", "component": "Build and dependency cache", "layout": "gradle-cache" },
+      { "path": "%USERPROFILE%\\.gradle\\wrapper\\dists", "component": "Distribution downloads", "layout": "gradle-wrapper" },
+      { "path": "%GRADLE_USER_HOME%\\caches", "component": "Build and dependency cache", "layout": "gradle-cache" },
+      { "path": "%GRADLE_USER_HOME%\\wrapper\\dists", "component": "Distribution downloads", "layout": "gradle-wrapper" }
+    ]
   },
   {
     "id": "nuget", "name": "NuGet", "publisher": "Microsoft",
@@ -46,7 +55,10 @@
     "registryNames": [],
     "paths": [
       { "path": "%USERPROFILE%\\.cargo", "component": "Developer data" },
-      { "path": "%CARGO_HOME%", "component": "Developer data" }
+      { "path": "%USERPROFILE%\\.cargo\\registry", "component": "Registry cache", "layout": "cargo-registry" },
+      { "path": "%CARGO_HOME%\\registry", "component": "Registry cache", "layout": "cargo-registry" },
+      { "path": "%CARGO_TARGET_DIR%", "component": "Build outputs", "layout": "cargo-target" },
+      { "path": "%CARGO_BUILD_TARGET_DIR%", "component": "Build outputs", "layout": "cargo-target" }
     ]
   },
   {
@@ -60,7 +72,11 @@
     "paths": [
       { "path": "%USERPROFILE%\\.conda", "component": "Developer data" },
       { "path": "%USERPROFILE%\\anaconda3", "component": "Installation" },
-      { "path": "%USERPROFILE%\\miniconda3", "component": "Installation" }
+      { "path": "%USERPROFILE%\\miniconda3", "component": "Installation" },
+      { "path": "%ProgramData%\\anaconda3", "component": "Installation" },
+      { "path": "%ProgramData%\\miniconda3", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\anaconda3", "component": "Installation" },
+      { "path": "%LOCALAPPDATA%\\miniconda3", "component": "Installation" }
     ]
   },
   {
@@ -76,7 +92,9 @@
     "registryNames": ["Ollama"],
     "paths": [
       { "path": "%LOCALAPPDATA%\\Programs\\Ollama", "component": "Installation" },
-      { "path": "%USERPROFILE%\\.ollama", "component": "Developer data" }
+      { "path": "%USERPROFILE%\\.ollama", "component": "Application data" },
+      { "path": "%USERPROFILE%\\.ollama\\models", "component": "Model library data", "layout": "ollama-models" },
+      { "path": "%OLLAMA_MODELS%", "component": "Model library data", "layout": "ollama-models" }
     ]
   }
 ]

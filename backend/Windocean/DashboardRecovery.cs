@@ -11,26 +11,35 @@ public partial class Dashboard
     private Task? activeRecovery;
     private CancellationTokenSource? recoveryCancellation;
     private RecoveryPreview? recoveryPreview;
+    private RecoveryResult? recoveryResult;
     private string? recoveryScope;
     private GrowthInvestigation? investigation;
     private IReadOnlyList<ApplicationTotal> baselineApps = [];
     private IReadOnlyList<StorageEntry> baselinePaths = [];
     private int evidenceRevision;
 
-    private async Task LoadInvestigation(IReadOnlyList<ApplicationTotal> apps, IReadOnlyList<StorageEntry> paths,
+    private async Task LoadInvestigation(int scopeRevision, IReadOnlyList<ApplicationTotal> apps, IReadOnlyList<StorageEntry> paths,
         long? usedBytes, long? unknownBytes)
     {
         var scan = displayedScan;
         ++evidenceRevision;
-        var result = scan is null ? null : await Task.Run(() => store.Investigation(scan.Id));
-        if (displayedScan != scan) return;
+        GrowthInvestigation? result = null;
+        var readFailed = false;
+        try { if (scan is not null) result = await Task.Run(() => store.Investigation(scan.Id)); }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Data.DataException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.TraceError("Could not load scan changes: {0}", ex);
+            readFailed = true;
+        }
+        if (scopeRevision != scopeLoadRevision || displayedScan != scan) return;
         investigation = result;
         var comparisonAvailable = result?.IndexedChange is not null;
         baselineApps = comparisonAvailable ? [] : apps;
         baselinePaths = comparisonAvailable ? [] : paths;
         var previous = result?.PreviousFinishedAt is { } timestamp &&
             DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, out var date) ? date.ToLocalTime().ToString("g") : null;
-        InvestigationSummary.Text = result?.Limitation ?? (result?.IndexedChange is not null
+        InvestigationSummary.Text = readFailed ? "Could not load scan changes. Showing the latest scan totals." :
+            result?.Limitation ?? (result?.IndexedChange is not null
             ? (previous is null ? "Compared with the previous scan." : $"Compared with {previous}.") +
                 (result.VolumeUsedChange is null ? " Volume changes require comparable whole-volume scans." : "")
             : scan is null ? "Scan a drive or project folder to establish a baseline." :
@@ -85,8 +94,11 @@ public partial class Dashboard
     private void ShowOverallEvidence()
     {
         var comparisonAvailable = investigation?.IndexedChange is not null;
-        InvestigationEvidenceTitle.Text = comparisonAvailable ? "Changed paths" : "Largest indexed paths";
-        InvestigationPaths.ItemsSource = comparisonAvailable ? investigation!.Paths : ToBaselineEvidence(baselinePaths);
+        var paths = comparisonAvailable ? investigation!.Paths : ToBaselineEvidence(baselinePaths);
+        InvestigationEvidenceTitle.Text = comparisonAvailable
+            ? paths.Count == 0 ? "No indexed paths changed" : "Changed paths"
+            : "Largest indexed paths";
+        InvestigationPaths.ItemsSource = paths;
     }
 
     private void ShowAllChanges(object sender, RoutedEventArgs e)
@@ -95,15 +107,20 @@ public partial class Dashboard
         ShowOverallEvidence();
     }
 
-    private void RevealChange(object sender, RoutedEventArgs e)
+    private async void RevealChange(object sender, RoutedEventArgs e)
     {
         if (InvestigationPaths.SelectedItem is not SnapshotChange change) return;
-        var path = change.AfterPath ?? change.BeforePath;
-        if (path is null) return;
-        var file = File.Exists(path);
-        while (!file && path is not null && !Directory.Exists(path)) path = Path.GetDirectoryName(path);
+        var (path, file) = await Task.Run(() =>
+        {
+            var candidate = change.AfterPath ?? change.BeforePath;
+            var isFile = File.Exists(candidate);
+            while (!isFile && candidate is not null && !Directory.Exists(candidate))
+                candidate = Path.GetDirectoryName(candidate);
+            return (candidate, isFile);
+        });
+        if (closing || !ReferenceEquals(InvestigationPaths.SelectedItem, change)) return;
         if (path is null) { Status.Text = "This path is no longer available."; return; }
-        Reveal(new(0, 0, "", path, file ? "file" : "directory", 0, 0, false, "", null, null, null));
+        Reveal(new(0, 0, "", path, file ? "file" : "directory", 0, 0, false, "", null, null, null), verifyExists: false);
     }
 
     private async void AddProject(object sender, RoutedEventArgs e)
@@ -145,6 +162,7 @@ public partial class Dashboard
         if (!ready) return;
         ClearRecoveryPreview();
         RecoveryOutcome.Text = "";
+        recoveryResult = null;
     }
 
     private void ClearRecoveryPreview()
@@ -158,7 +176,7 @@ public partial class Dashboard
 
     private void UpdateRecoveryControls()
     {
-        var idle = !closing && activeRecovery is null && activeScan is null && cancellation is null && activeFileDeletion is null;
+        var idle = !closing && !HasActiveOperation && cancellation is null;
         RecoveryToolChoice.IsEnabled = idle;
         PreviewRecoveryButton.IsEnabled = idle && scope is not null && RecoveryToolChoice.SelectedItem is ToolChoice;
         ApplyRecoveryButton.IsEnabled = PreviewRecoveryButton.IsEnabled && recoveryPreview?.Inventory.Items.Count > 0;
@@ -171,17 +189,12 @@ public partial class Dashboard
         ClearRecoveryPreview();
         RecoverySummary.Text = "Measuring the cache…";
         RecoveryOutcome.Text = "";
+        recoveryResult = null;
         await RunRecoveryOperation(async cancellationToken =>
         {
             var preview = await Task.Run(() => recovery.PreviewAsync(choice.Tool, selected, cancellationToken), cancellationToken);
             recoveryPreview = preview;
-            RecoveryItems.ItemsSource = preview.Inventory.Items;
-            var hostNote = choice.Tool == RecoveryTool.Docker
-                ? $"Windows free space will be observed on {preview.WindowsDrive}. Docker's cache estimate is inside its Linux engine."
-                : $"Windows free space will be observed on {preview.WindowsDrive}.";
-            RecoverySummary.Text = $"{preview.Inventory.Target}\n{preview.Inventory.Items.Count:N0} eligible · " +
-                $"{ByteSizeConverter.Format(preview.EstimatedBytes)} estimated · {preview.Inventory.Excluded:N0} excluded · " +
-                $"{preview.Inventory.Unreadable:N0} unreadable\n{RecoveryService.Consequence(choice.Tool)} {hostNote}";
+            RefreshRecoveryUnits();
         });
     }
 
@@ -189,22 +202,44 @@ public partial class Dashboard
     {
         if (!ApplyRecoveryButton.IsEnabled || recoveryPreview is not { } preview || preview.Root != scope?.Root) return;
         var approve = MessageBox.Show(this, $"Permanently remove the {preview.Inventory.Items.Count:N0} reviewed cache item(s)?\n\n" +
-            $"{RecoveryService.Consequence(preview.Tool)}\n\nEstimated reduction {ByteSizeConverter.Format(preview.EstimatedBytes)}.",
+            $"{RecoveryService.Consequence(preview.Tool)}\n\nEstimated reduction {FormatSize(preview.EstimatedBytes)}.",
             RecoveryService.Name(preview.Tool), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (approve != MessageBoxResult.Yes || !ApplyRecoveryButton.IsEnabled || recoveryPreview != preview ||
             preview.Root != scope?.Root) return;
         ClearRecoveryPreview();
         RecoverySummary.Text = "Rechecking reviewed items and measuring the result…";
         RecoveryOutcome.Text = "";
+        recoveryResult = null;
         await RunRecoveryOperation(async cancellationToken =>
         {
             var result = await Task.Run(() => recovery.ApplyAsync(preview, cancellationToken), cancellationToken);
+            recoveryResult = result;
             RecoverySummary.Text = $"Saved to Timeline · {result.Provider}";
-            RecoveryOutcome.Text = $"{result.State} · Estimated {ByteSizeConverter.Format(result.EstimatedBytes)} · " +
-                $"Cache reduction {FormatChange(result.TargetChange)} · Windows free change on {result.WindowsDrive} " +
-                $"{FormatChange(result.WindowsFreeChange)}\n{result.Detail}";
+            RefreshRecoveryUnits();
             await LoadRecoveryHistory();
         });
+    }
+
+    private void RefreshRecoveryUnits()
+    {
+        if (recoveryPreview is { } preview)
+        {
+            RecoveryItems.ItemsSource = preview.Inventory.Items.ToArray();
+            var hostNote = preview.WindowsDrive is { } drive
+                ? $"Windows free space will be observed on {drive}."
+                : "The estimate measures cache inside the Docker engine.";
+            var deferred = preview.Inventory.Deferred > 0 ? $" · {preview.Inventory.Deferred:N0} deferred to later previews" : "";
+            RecoverySummary.Text = $"{preview.Inventory.Target}\n{preview.Inventory.Items.Count:N0} ready to review · " +
+                $"{FormatSize(preview.EstimatedBytes)} estimated · {preview.Inventory.Excluded:N0} excluded · " +
+                $"{preview.Inventory.Unreadable:N0} unreadable{deferred}\n{RecoveryService.Consequence(preview.Tool)} {hostNote}";
+        }
+        if (recoveryResult is { } result)
+        {
+            var hostChange = result.WindowsDrive is { } drive
+                ? $" · Windows free change on {drive} {FormatChange(result.WindowsFreeChange)}" : "";
+            RecoveryOutcome.Text = $"{result.State} · Estimated {FormatSize(result.EstimatedBytes)} · " +
+                $"Cache reduction {FormatChange(result.TargetChange)}{hostChange}\n{result.Detail}";
+        }
     }
 
     private async Task RunRecoveryOperation(Func<CancellationToken, Task> operation)
@@ -244,12 +279,23 @@ public partial class Dashboard
     private async Task LoadRecoveryHistory()
     {
         var current = scope;
-        var results = current is null ? [] : await Task.Run(() => store.Recoveries(current.Root));
-        if (scope == current) RecoveryHistory.ItemsSource = results;
+        try
+        {
+            var results = current is null ? [] : await Task.Run(() => store.Recoveries(current.Root));
+            if (scope == current) RecoveryHistory.ItemsSource = results;
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            if (scope == current)
+            {
+                RecoveryHistory.ItemsSource = null;
+                Status.Text = $"Could not load recovery history. {ex.Message}";
+            }
+        }
     }
 
-    private static string FormatChange(long? bytes) => bytes is { } value ? SignedBytes(value) : "—";
-    private static string FormatBytes(long? bytes) => bytes is { } value ? ByteSizeConverter.Format(value) : "—";
+    private string FormatChange(long? bytes) => bytes is { } value ? SignedBytes(value) : "—";
+    private string FormatBytes(long? bytes) => bytes is { } value ? FormatSize(value) : "—";
 
     private static SnapshotChange[] ToBaselineEvidence(IEnumerable<StorageEntry> paths) =>
         paths.Select(path => new SnapshotChange("Indexed", null, path.Path, path.AllocatedBytes, null)).ToArray();

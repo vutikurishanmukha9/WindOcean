@@ -146,7 +146,7 @@ private struct Dashboard: View {
                         screen = .files
                         Task {
                             if let entry, entry.directory { await storage.browse(entry.path) }
-                            else { await storage.browse(summary?.root ?? "", select: entry?.id) }
+                            else if let root = summary?.root { await storage.browse(root, select: entry?.id) }
                         }
                     }
                     .padding(.top, 8)

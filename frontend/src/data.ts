@@ -24,11 +24,25 @@ export type Overview = {
 
 export const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
+export function groupTreemapEntries(entries: Entry[], allocatedBytes: number, pixelArea: number) {
+  const positive = entries.filter(entry => Number.isFinite(entry.allocatedBytes) && entry.allocatedBytes > 0)
+  const reported = Number.isFinite(allocatedBytes) ? allocatedBytes : 0
+  const total = Math.max(reported, positive.reduce((sum, entry) => sum + entry.allocatedBytes, 0))
+  // A tile smaller than the chart's four-pixel gaps cannot display useful detail.
+  const minimumBytes = pixelArea > 0 ? total * 16 / pixelArea : 0
+  const visible = positive.filter(entry => entry.allocatedBytes >= minimumBytes)
+  const remainder = Math.max(0, total - visible.reduce((sum, entry) => sum + entry.allocatedBytes, 0))
+  return { visible, total, remainder }
+}
+
 export function byteScale(bytes: number) {
+  bytes = Math.abs(bytes)
+  if (!Number.isFinite(bytes)) return 0
   return bytes >= 1000 ? Math.min(Math.floor(Math.log(bytes) / Math.log(1000)), byteUnits.length - 1) : 0
 }
 
 export function size(bytes: number, digits = 1) {
+  if (!Number.isFinite(bytes)) return '—'
   const power = byteScale(bytes)
   return `${(bytes / 1000 ** power).toLocaleString(undefined, { maximumFractionDigits: power ? digits : 0 })} ${byteUnits[power]}`
 }

@@ -1,0 +1,81 @@
+[
+  {
+    "id": "android-sdk", "name": "Android SDK and Emulator", "publisher": "Google",
+    "registryNames": [],
+    "paths": [
+      {"path": "%LOCALAPPDATA%\\Android\\Sdk", "component": "SDK components", "layout": "android-sdk"},
+      {"path": "%ANDROID_HOME%", "component": "SDK components", "layout": "android-sdk"},
+      {"path": "%ANDROID_SDK_ROOT%", "component": "SDK components", "layout": "android-sdk"},
+      {"path": "%USERPROFILE%\\.android\\avd", "component": "Virtual devices and data", "layout": "android-avd"},
+      {"path": "%ANDROID_AVD_HOME%", "component": "Virtual devices and data", "layout": "android-avd"},
+      {"path": "%ANDROID_USER_HOME%\\avd", "component": "Virtual devices and data", "layout": "android-avd"},
+      {"path": "%ANDROID_EMULATOR_HOME%\\avd", "component": "Virtual devices and data", "layout": "android-avd"}
+    ]
+  },
+  {
+    "id": "pnpm", "name": "pnpm", "publisher": "pnpm",
+    "registryNames": [],
+    "paths": [
+      {"path": "%LOCALAPPDATA%\\pnpm\\store", "component": "Package store cache", "layout": "pnpm-store"},
+      {"path": "%PNPM_HOME%\\store", "component": "Package store cache", "layout": "pnpm-store"},
+      {"path": "%XDG_DATA_HOME%\\pnpm\\store", "component": "Package store cache", "layout": "pnpm-store"},
+      {"path": "%npm_config_store_dir%", "component": "Package store cache", "layout": "pnpm-store"}
+    ]
+  },
+  {
+    "id": "pip", "name": "pip", "publisher": "Python Packaging Authority",
+    "registryNames": [],
+    "paths": [
+      {"path": "%LOCALAPPDATA%\\pip\\Cache", "component": "Package download cache", "layout": "pip-cache"},
+      {"path": "%PIP_CACHE_DIR%", "component": "Package download cache", "layout": "pip-cache"}
+    ]
+  },
+  {
+    "id": "uv", "name": "uv", "publisher": "Astral",
+    "registryNames": [],
+    "paths": [
+      {"path": "%LOCALAPPDATA%\\uv\\cache", "component": "Package download cache", "layout": "uv-cache"},
+      {"path": "%UV_CACHE_DIR%", "component": "Package download cache", "layout": "uv-cache"}
+    ]
+  },
+  {
+    "id": "nvidia", "name": "NVIDIA graphics", "publisher": "NVIDIA",
+    "registryNames": [],
+    "paths": [
+      {"path": "%LOCALAPPDATA%\\NVIDIA\\DXCache", "component": "Shader cache", "layout": "nvidia-shader"},
+      {"path": "%LOCALAPPDATA%\\NVIDIA\\GLCache", "component": "Shader cache", "layout": "nvidia-shader"},
+      {"path": "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\PerDriverVersion\\DXCache", "component": "Shader cache", "layout": "nvidia-shader"},
+      {"path": "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\PerDriverVersion\\GLCache", "component": "Shader cache", "layout": "nvidia-shader"},
+      {"path": "%ProgramData%\\NVIDIA Corporation\\Downloader", "component": "Driver downloads", "layout": "nvidia-driver"},
+      {"path": "%ProgramData%\\NVIDIA Corporation\\NVIDIA App\\UpdateFramework\\ota-artifacts", "component": "Updater artifacts", "layout": "nvidia-updater"}
+    ]
+  },
+  {
+    "id": "hf", "name": "Hugging Face Hub", "publisher": "Hugging Face",
+    "registryNames": [],
+    "paths": [
+      {"path": "%USERPROFILE%\\.cache\\huggingface\\hub", "component": "Hub download cache", "layout": "hf-hub"},
+      {"path": "%HF_HUB_CACHE%", "component": "Hub download cache", "layout": "hf-hub"},
+      {"path": "%HUGGINGFACE_HUB_CACHE%", "component": "Hub download cache", "layout": "hf-hub"},
+      {"path": "%HF_HOME%\\hub", "component": "Hub download cache", "layout": "hf-hub"},
+      {"path": "%XDG_CACHE_HOME%\\huggingface\\hub", "component": "Hub download cache", "layout": "hf-hub"}
+    ]
+  },
+  {
+    "id": "lmstudio", "name": "LM Studio", "publisher": "LM Studio",
+    "registryNames": ["LM Studio"],
+    "paths": [
+      {"path": "%USERPROFILE%\\.lmstudio\\models", "component": "Model library data", "layout": "lm-models"},
+      {"path": "%USERPROFILE%\\.cache\\lm-studio\\models", "component": "Model library data", "layout": "lm-models"},
+      {"path": "%USERPROFILE%\\.lmstudio\\settings.json", "component": "Model library data", "layout": "lm-models", "setting": "downloadsFolder"},
+      {"path": "%USERPROFILE%\\.lmstudio\\.internal\\settings.json", "component": "Model library data", "layout": "lm-models", "setting": "downloadsFolder"}
+    ]
+  },
+  {
+    "id": "comfyui", "name": "ComfyUI", "publisher": "Comfy Org",
+    "registryNames": ["ComfyUI"],
+    "paths": [
+      {"path": "%APPDATA%\\ComfyUI\\config.json", "component": "Model library data", "layout": "comfy-models", "setting": "basePath", "subdirectory": "models"}
+    ]
+  }
+]

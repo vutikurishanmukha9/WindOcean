@@ -22,13 +22,18 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
         public Ownership? Owner { get; } = owner;
         public long Logical { get; set; }
         public long Allocated { get; set; }
+        public long Unmeasured { get; set; }
     }
 
-    public async Task<ScanStatus> RunAsync(ScanStatus scan, Action<ScanStatus> publish, CancellationToken cancellation)
+    public Task<ScanStatus> RunAsync(ScanStatus scan, Action<ScanStatus> publish, CancellationToken cancellation) =>
+        RunAsync(scan, publish, cancellation, rollup: null);
+
+    internal async Task<ScanStatus> RunAsync(ScanStatus scan, Action<ScanStatus> publish, CancellationToken cancellation,
+        ScanStore.ScanRollup? rollup, IEnumerable<VirtualDiskRegistration>? virtualDiskRegistrations = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var attribution = new Attribution(rulesDirectory);
-        store.SaveApplications(scan.Id, attribution.Applications);
+        var virtualDisks = new VirtualDiskScan(scan.Root, virtualDiskRegistrations ?? VirtualDiskDiscovery.Discover());
         var hardLinks = new HashSet<WindowsStorage.FileIdentity>();
         var skippedSignature = new byte[32];
         var entries = new List<StorageEntry>(BatchSize);
@@ -64,12 +69,16 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
                 if (!hasEntry)
                 {
                     stack.Pop().Enumerator.Dispose();
-                    entries.Add(folder.Entry with { LogicalBytes = folder.Logical, AllocatedBytes = folder.Allocated });
+                    entries.Add(folder.Entry with
+                    {
+                        LogicalBytes = folder.Logical, AllocatedBytes = folder.Allocated, UnmeasuredFiles = folder.Unmeasured
+                    });
                     directories++;
                     if (stack.TryPeek(out var parent))
                     {
                         parent.Folder.Logical += folder.Logical;
                         parent.Folder.Allocated += folder.Allocated;
+                        parent.Folder.Unmeasured += folder.Unmeasured;
                     }
                 }
                 else
@@ -87,7 +96,9 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
             if (entries.Count != 0 || errors.Count != 0) await FlushAsync();
             batches.Writer.Complete();
             await save;
-            store.SetScanEvidence(scan.Id, attribution.RuleVersion, Convert.ToHexString(skippedSignature));
+            cancellation.ThrowIfCancellationRequested();
+            store.SaveApplications(scan.Id, attribution.Applications);
+            store.SaveScanEvidence(scan.Id, attribution.RuleVersion, Convert.ToHexString(skippedSignature), virtualDisks.Finish());
             var result = Snapshot();
             publish(result);
             return result;
@@ -110,7 +121,7 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
         {
             var nativePath = WindowsStorage.ExtendedPath(folder.Entry.Path);
             var attributes = File.GetAttributes(nativePath);
-            if ((attributes & WindowsStorage.SkippedAttributes) != 0)
+            if (!WindowsStorage.CanEnumerateDirectory(folder.Entry.Path, attributes))
                 throw new IOException("The folder became linked or offline.");
             var enumerator = new FileSystemEnumerable<DirectoryItem>(nativePath,
                 static (ref FileSystemEntry entry) => new(entry.FileName.ToString(), entry.Attributes), options).GetEnumerator();
@@ -121,9 +132,9 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
         {
             var path = Path.Join(folder.Entry.Path, item.Name);
             var isDirectory = (item.Attributes & FileAttributes.Directory) != 0;
-            if ((item.Attributes & (isDirectory ? WindowsStorage.SkippedAttributes : WindowsStorage.OfflineAttributes)) != 0)
+            if (isDirectory && !WindowsStorage.CanEnumerateDirectory(path, item.Attributes))
             {
-                Skip(path, "Linked or offline entry");
+                Skip(path, "Linked folder or cloud folder with unavailable directory contents");
                 return;
             }
             var hidden = folder.Entry.Hidden || (item.Attributes & FileAttributes.Hidden) != 0;
@@ -147,26 +158,36 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
                 }
                 return;
             }
+            var isVirtualDisk = VirtualDiskDiscovery.IsDisk(item.Name);
             if (!WindowsStorage.TryMeasure(path, item.Attributes, out var measured, out var reason, out var skipped))
             {
+                if (isVirtualDisk) virtualDisks.Record(path, null);
                 if (skipped) Skip(path, reason);
                 else Report(path, reason);
                 return;
             }
             var duplicateLink = measured.Identity is { } identity && !hardLinks.Add(identity);
             var counted = duplicateLink ? 0 : measured.Allocated;
-            var fileOwner = duplicateLink ? null : folder.Owner;
-            var category = duplicateLink ? "Shared files" : attribution.FileCategory(path, item.Name, folder.Entry.Category);
-            var evidence = fileOwner?.Evidence;
+            var disk = isVirtualDisk ? virtualDisks.Record(path, measured, duplicateLink) : null;
+            var fileOwner = duplicateLink ? null : isVirtualDisk ? attribution.VirtualDiskOwner(disk) :
+                ToolStorageAttribution.FileOwner(folder.Entry.Path, item.Name, folder.Owner);
+            var category = duplicateLink ? "Shared files" : isVirtualDisk ? VirtualDiskDiscovery.Category :
+                attribution.FileCategory(path, item.Name, folder.Entry.Category, fileOwner);
+            var evidence = fileOwner?.Evidence ?? (isVirtualDisk ? disk?.Source ?? "Virtual disk owner could not be verified" : null);
             if (measured.Identity.HasValue)
                 evidence = evidence is null ? "Multiple hard links share this allocation." :
                     $"{evidence}. Multiple hard links share this allocation.";
             entries.Add(new(++id, folder.Entry.Id, item.Name, path, "file", measured.Logical, counted,
                 folder.Entry.Hidden || (measured.Attributes & FileAttributes.Hidden) != 0, category, fileOwner?.ApplicationId,
                 fileOwner?.Component, fileOwner?.Confidence, (long)measured.Attributes, measured.ModifiedTicks,
-                measured.StableIdentity, evidence));
+                measured.StableIdentity, evidence, (long)measured.CloudState, measured.AllocationKnown ? 0 : 1));
             folder.Logical += measured.Logical;
             folder.Allocated += counted;
+            if (!measured.AllocationKnown)
+            {
+                folder.Unmeasured++;
+                Remember(path, "Cloud file allocation could not be measured");
+            }
             files++;
             allocated += counted;
         }
@@ -184,7 +205,7 @@ public sealed class DriveScanner(ScanStore store, string? rulesDirectory, string
             {
                 using var writer = store.OpenBatchWriter(scan.Id);
                 await foreach (var batch in batches.Reader.ReadAllAsync(lifetime.Token))
-                    writer.Save(batch.Entries, batch.Issues, lifetime.Token);
+                    writer.Save(batch.Entries, batch.Issues, lifetime.Token, rollup);
             }
             catch
             {

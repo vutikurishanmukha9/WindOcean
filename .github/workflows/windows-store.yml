@@ -1,0 +1,39 @@
+name: Windows Store package
+
+on:
+  workflow_dispatch:
+    inputs:
+      package-version:
+        description: Four-part MSIX package version
+        required: true
+        default: '1.0.1.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-${{ github.ref }}-${{ inputs.package-version }}
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Run Windows tests
+        run: dotnet test backend/Windocean.Tests/Windocean.Tests.csproj -c Release -p:DistributionChannel=MicrosoftStore
+      - name: Build the MSIX candidate
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ inputs.package-version }}
+        run: ./scripts/Package-WindowsMsix.ps1 -PackageVersion $env:PACKAGE_VERSION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windocean-store-win-x64
+          path: artifacts/store/*.msix
+          if-no-files-found: error

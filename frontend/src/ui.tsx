@@ -29,7 +29,7 @@ export function ProductHeader({ area, onHome, onWorkspace, action, menu }: {
 }
 
 export function followRoute(event: MouseEvent<HTMLAnchorElement>, navigate?: () => void) {
-  if (!navigate || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (!navigate || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   navigate()
 }
@@ -95,7 +95,8 @@ export function DriveCapacity({ drive, scan, preview = false }: {
   drive: Drive; scan?: Scan | null; preview?: boolean
 }) {
   const used = usedBytes(drive)
-  const percent = drive.totalBytes ? used / drive.totalBytes * 100 : 0
+  const percent = Number.isFinite(used) && Number.isFinite(drive.totalBytes) && drive.totalBytes > 0
+    ? Math.min(100, Math.max(0, used / drive.totalBytes * 100)) : 0
   return <section className="capacity" aria-label={`${drive.label} (${drive.root.slice(0, 2)}) drive capacity`}>
     <div className="capacity-heading">
       <div className="capacity-drive"><span className="capacity-icon"><HardDrive size={20} aria-hidden="true" /></span>
@@ -170,11 +171,11 @@ export function Dashboard({ drive, overview, onApp, onNavigate, start, scanning 
   </div>
 }
 
-export function ResultsTable({ columns, numericFrom = columns.length, children }: {
-  columns: readonly string[]; numericFrom?: number; children: ReactNode
+export function ResultsTable({ label, columns, numericFrom = columns.length, children }: {
+  label: string; columns: readonly string[]; numericFrom?: number; children: ReactNode
 }) {
   return <div className="table-wrap">
-    <table role="table">
+    <table role="table" aria-label={label}>
       <thead role="rowgroup"><tr role="row">{columns.map((title, index) =>
         <th key={title} scope="col" role="columnheader" className={index >= numericFrom ? 'numeric' : undefined}>{title}</th>
       )}</tr></thead>
@@ -196,7 +197,7 @@ export function FileTable({ entries, onDirectory, onApp, showPath = true }: {
   entries: Entry[]; onDirectory?: (id: number) => void; onApp?: (id: string) => void; showPath?: boolean
 }) {
   if (!entries.length) return <Empty title="No entries to display" detail="There are no indexed items in this view." />
-  return <ResultsTable columns={fileColumns} numericFrom={2}>
+  return <ResultsTable label="Indexed files and folders" columns={fileColumns} numericFrom={2}>
     {entries.map(item => <tr role="row" key={item.id}>
       <ResultCell><div className="file-cell"><span className={`file-icon ${item.kind}`}>{item.kind === 'directory' ? <Folder size={18} /> : <File size={18} />}</span>
         <div>{item.kind === 'directory' && onDirectory ? <button className="file-link" onClick={() => onDirectory(item.id)}>{item.name}</button> : <strong>{item.name}</strong>}

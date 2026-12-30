@@ -23,7 +23,11 @@ $publish = if ($OutputDirectory) {
 if ($RequireSigned -and !$CertificateThumbprint) { throw 'A code-signing certificate thumbprint is required.' }
 if ($CertificateThumbprint) {
     if ($CertificateThumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'The certificate thumbprint must contain 40 hexadecimal characters.' }
-    if ($TimestampUrl -notmatch '^https?://[^/\s]+') { throw 'Provide the RFC 3161 timestamp URL for release signing.' }
+    $timestamp = $null
+    if (![uri]::TryCreate($TimestampUrl, [UriKind]::Absolute, [ref]$timestamp) -or
+        $timestamp.Scheme -ne 'https' -or !$timestamp.Host -or $timestamp.UserInfo) {
+        throw 'Provide an HTTPS RFC 3161 timestamp URL for release signing.'
+    }
     $null = Get-Command $SignTool -ErrorAction Stop
 }
 
@@ -40,9 +44,12 @@ if ($SingleFile) {
 if ($LASTEXITCODE -ne 0) { throw 'Windocean Clean publish failed.' }
 
 if ($CertificateThumbprint) {
-    $executable = Join-Path $publish 'Windocean.exe'
-    & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $executable
-    if ($LASTEXITCODE -ne 0) { throw 'Desktop executable signing failed.' }
-    & $SignTool verify /pa /tw $executable
-    if ($LASTEXITCODE -ne 0) { throw 'Desktop executable signature or timestamp verification failed.' }
+    $releaseFiles = @(Join-Path $publish 'Windocean.exe')
+    if (!$SingleFile) { $releaseFiles += Join-Path $publish 'Windocean.dll' }
+    foreach ($releaseFile in $releaseFiles) {
+        & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $releaseFile
+        if ($LASTEXITCODE -ne 0) { throw "Signing failed for $releaseFile." }
+        & $SignTool verify /pa /tw $releaseFile
+        if ($LASTEXITCODE -ne 0) { throw "Signature or timestamp verification failed for $releaseFile." }
+    }
 }

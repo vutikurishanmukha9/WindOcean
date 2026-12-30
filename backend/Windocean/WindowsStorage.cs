@@ -48,7 +48,7 @@ public static class WindowsStorage
         foreach (var path in ancestors)
         {
             var attributes = File.GetAttributes(path);
-            if ((attributes & FileAttributes.Directory) == 0 || (attributes & SkippedAttributes) != 0)
+            if ((attributes & FileAttributes.Directory) == 0 || !CanEnumerateDirectory(path, attributes))
                 throw new IOException("The selected folder or its parent is a link or offline location.");
         }
         var volume = new StringBuilder(64);
@@ -58,7 +58,8 @@ public static class WindowsStorage
 
     public readonly record struct FileIdentity(ulong Volume, ulong Low, ulong High);
     public readonly record struct FileMeasurement(long Logical, long Allocated, FileIdentity? Identity,
-        string? StableIdentity, long ModifiedTicks, FileAttributes Attributes);
+        string? StableIdentity, long ModifiedTicks, FileAttributes Attributes,
+        CloudAvailability CloudState = CloudAvailability.None, bool AllocationKnown = true);
 
     private static readonly uint StandardInfoSize = (uint)Marshal.SizeOf<StandardInfo>();
     private static readonly uint CompressionInfoSize = (uint)Marshal.SizeOf<CompressionInfo>();
@@ -70,6 +71,8 @@ public static class WindowsStorage
         | (FileAttributes)0x00040000 | (FileAttributes)0x00400000; // Recall-on-open and recall-on-data-access.
     internal const FileAttributes SkippedAttributes = FileAttributes.ReparsePoint | OfflineAttributes;
     private const uint WofTag = 0x80000017, DedupTag = 0x80000013;
+    private const uint CloudPlaceholder = 1, CloudPartial = 0x10, CloudPartiallyOnDisk = 0x20;
+    private const int CloudInfoSize = 64 + 4096; // Fixed fields plus the maximum placeholder identity.
     private static volatile bool supportsByName = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100);
 
     internal static string ExtendedPath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path :
@@ -84,9 +87,15 @@ public static class WindowsStorage
         measurement = default;
         reason = "";
         skipped = false;
+        if ((attributes & FileAttributes.ReparsePoint) != 0 && TryReadCloudEntry(path, out var enumerated, out var cloudFlags) &&
+            (enumerated.Attributes & FileAttributes.Directory) == 0)
+        {
+            measurement = MeasureCloud(path, enumerated, cloudFlags);
+            return true;
+        }
         if ((attributes & OfflineAttributes) != 0)
         {
-            reason = "Linked or offline entry";
+            reason = "Offline entry with unknown local allocation";
             skipped = true;
             return false;
         }
@@ -178,6 +187,83 @@ public static class WindowsStorage
         return true;
     }
 
+    internal static bool CanEnumerateDirectory(string path, FileAttributes attributes)
+    {
+        if ((attributes & OfflineAttributes) != 0) return false;
+        return (attributes & FileAttributes.ReparsePoint) == 0 ||
+            (TryReadCloudEntry(path, out var entry, out var flags) && (entry.Attributes & OfflineAttributes) == 0 &&
+             (flags & (CloudPartial | CloudPartiallyOnDisk)) == 0);
+    }
+
+    private static bool TryReadCloudEntry(string path, out FindData entry, out uint flags)
+    {
+        flags = 0;
+        var result = FindFirstFileW(ExtendedPath(path), out entry);
+        if (result == new IntPtr(-1)) return false;
+        FindClose(result);
+        if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+        flags = PlaceholderFlags(entry.Attributes, entry.Tag);
+        return IsCloudPlaceholder(flags);
+    }
+
+    private static uint PlaceholderFlags(FileAttributes attributes, uint tag)
+    {
+        try { return CfGetPlaceholderStateFromAttributeTag(attributes, tag); }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return 0; }
+    }
+
+    private static bool IsCloudPlaceholder(uint flags) => flags != uint.MaxValue && (flags & CloudPlaceholder) != 0;
+
+    internal static CloudAvailability ClassifyCloud(uint flags, FileAttributes attributes, long? onDisk)
+    {
+        if (!IsCloudPlaceholder(flags)) return CloudAvailability.Unknown;
+        if ((flags & CloudPartiallyOnDisk) == 0 && (attributes & OfflineAttributes) == 0)
+            return (flags & CloudPartial) == 0 ? CloudAvailability.Local : CloudAvailability.Unknown;
+        return onDisk switch
+        {
+            0 => CloudAvailability.OnlineOnly,
+            > 0 => CloudAvailability.Partial,
+            _ => CloudAvailability.Unknown
+        };
+    }
+
+    private static FileMeasurement MeasureCloud(string path, FindData entry, uint flags)
+    {
+        var bytes = ((long)entry.SizeHigh << 32) | entry.SizeLow;
+        var modified = ((long)entry.ModifiedHigh << 32) | entry.ModifiedLow;
+        var unknown = new FileMeasurement(bytes, 0, null, null, Ticks(modified), entry.Attributes,
+            ClassifyCloud(flags, entry.Attributes, null), AllocationKnown: false);
+
+        // A metadata-only handle opens the reparse point with recall disabled. No file contents are read.
+        using var handle = OpenMetadata(ExtendedPath(path));
+        if (handle.IsInvalid || !GetAttributeTagInfo(handle, 9, out var tag, 2 * sizeof(uint)) ||
+            tag.Tag != entry.Tag || (tag.Attributes & FileAttributes.Directory) != 0 ||
+            !GetStandardInfo(handle, 1, out var info, StandardInfoSize) || info.Directory != 0 ||
+            info.DeletePending != 0 || info.EndOfFile < 0 || !GetBasicInfo(handle, 0, out var basic, BasicInfoSize))
+            return unknown;
+
+        flags = PlaceholderFlags(tag.Attributes | (entry.Attributes & OfflineAttributes), tag.Tag);
+        if (!IsCloudPlaceholder(flags)) return unknown with { CloudState = CloudAvailability.Unknown };
+        var onDisk = ReadCloudAllocation(handle);
+        var identity = ReadFileIdentity(handle);
+        if (info.NumberOfLinks > 1 && identity is null) onDisk = null;
+        var stable = identity is { } value ? Stable(value.Volume, value.Low, value.High, basic.CreationTime) : null;
+        return new(info.EndOfFile, onDisk ?? 0, info.NumberOfLinks > 1 ? identity : null, stable,
+            Ticks(basic.LastWriteTime), tag.Attributes | FileAttributes.ReparsePoint,
+            ClassifyCloud(flags, tag.Attributes | (entry.Attributes & OfflineAttributes), onDisk), onDisk.HasValue);
+    }
+
+    private static long? ReadCloudAllocation(SafeFileHandle handle)
+    {
+        try
+        {
+            const int standardInfo = 1;
+            var result = CfGetPlaceholderInfo(handle, standardInfo, out var info, CloudInfoSize, IntPtr.Zero);
+            return result == 0 && info.OnDiskDataSize >= 0 ? info.OnDiskDataSize : null;
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return null; }
+    }
+
     private static FileIdentity? ReadFileIdentity(SafeFileHandle handle)
     {
         if (GetIdentity(handle, 18, out var key, FileIdInfoSize))
@@ -193,13 +279,102 @@ public static class WindowsStorage
     private const FileAttributes ProtectedFileAttributes = SkippedAttributes | FileAttributes.Directory |
         FileAttributes.System | FileAttributes.ReadOnly;
 
-    internal static bool CanDeleteScannedFile(StorageEntry file) => file is { Kind: "file", Identity.Length: > 0, ModifiedTicks: > 0 } &&
-        ((FileAttributes)file.Attributes & ProtectedFileAttributes) == 0;
+    internal static bool CanRecycleScannedFile(StorageEntry file) => file is
+        { Kind: "file", Identity.Length: > 0, ModifiedTicks: > 0, CloudState: 0, UnmeasuredFiles: 0 } &&
+        ((FileAttributes)file.Attributes & ProtectedFileAttributes) == 0 && !VirtualDiskDiscovery.IsDisk(file.Path);
 
-    internal static void DeleteScannedFile(StorageEntry file)
+    internal static void ValidateRecycleTarget(ScanScope scope, StorageEntry file, string dataDirectory)
     {
-        if (!CanDeleteScannedFile(file)) throw new IOException("This entry is unavailable for deletion.");
+        var driveRoot = CheckRecycleScope(scope, file, dataDirectory);
         using var handle = OpenStorageHandle(file.Path, directory: false, delete: true);
+        ValidateRecycleFileHandle(file, handle);
+        VerifyRecycleBin(scope, driveRoot);
+    }
+
+    internal static RecycleResult RecycleScannedFile(ScanScope scope, StorageEntry file, string dataDirectory)
+    {
+        var driveRoot = CheckRecycleScope(scope, file, dataDirectory);
+        VerifyRecycleBin(scope, driveRoot);
+        // Pin the path's ancestors so a junction or directory rename cannot redirect the Shell.
+        var directories = new Stack<SafeFileHandle>();
+        var paths = new Stack<string>();
+        for (var path = Path.GetDirectoryName(file.Path); path is not null; path = Path.GetDirectoryName(path))
+            paths.Push(path);
+        try
+        {
+            foreach (var path in paths)
+            {
+                var directory = OpenStorageHandle(path, directory: true, delete: false, share: 3);
+                directories.Push(directory);
+                if (!MatchesStoragePath(directory, path) || !GetBasicInfo(directory, 0, out var basic, BasicInfoSize) ||
+                    (basic.Attributes & (SkippedAttributes | FileAttributes.Directory)) != FileAttributes.Directory)
+                    throw new IOException("The file is in a linked or unavailable folder. Scan again to review it.");
+            }
+
+            return WindowsRecycleBin.Move(file.Path, () =>
+            {
+                var handle = OpenStorageHandle(file.Path, directory: false, delete: false, share: 5);
+                try
+                {
+                    ValidateRecycleFileHandle(file, handle);
+                    return handle;
+                }
+                catch
+                {
+                    handle.Dispose();
+                    throw;
+                }
+            });
+        }
+        finally
+        {
+            while (directories.TryPop(out var directory)) directory.Dispose();
+        }
+    }
+
+    private static string CheckRecycleScope(ScanScope scope, StorageEntry file, string dataDirectory)
+    {
+        if (VirtualDiskDiscovery.IsDisk(file.Path))
+            throw new IOException("Virtual disk files are read-only in WindOcean.");
+        if (!CanRecycleScannedFile(file))
+            throw new IOException("System, read-only, linked, offline, and unverified files cannot be recycled here.");
+
+        var path = file.Path;
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            !string.Equals(path, Path.GetFullPath(path), StringComparison.Ordinal) ||
+            !IsInside(scope.Root, path) || path[3..].Contains(':'))
+            throw new IOException("The file is outside the scanned drive or folder.");
+
+        var driveRoot = Path.GetPathRoot(path)!;
+        if (new DriveInfo(driveRoot).DriveType != DriveType.Fixed)
+            throw new IOException("Moving files to the Recycle Bin is available for fixed local drives.");
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (IsInside(dataDirectory, path) || IsInside(windows, path) || IsInside(Path.Combine(driveRoot, "$Recycle.Bin"), path) ||
+            SystemStorage.IsManagedPath(path, windows, programFiles))
+            throw new IOException("Windows and WindOcean storage locations are protected.");
+
+        var current = GetScope(scope.Root, dataDirectory);
+        if (scope.VolumeKey is null || !string.Equals(scope.VolumeKey, current.VolumeKey, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The volume could not be verified. Scan again to review this file.");
+        return driveRoot;
+    }
+
+    private static void VerifyRecycleBin(ScanScope scope, string driveRoot)
+    {
+        if (WindowsRecycleBin.Restriction(driveRoot, scope.VolumeKey!) is { } restriction)
+            throw new IOException(restriction);
+    }
+
+    internal static bool IsInside(string root, string path)
+    {
+        if (string.IsNullOrEmpty(root)) return false;
+        var relative = Path.GetRelativePath(root, path);
+        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(@"..\", StringComparison.Ordinal);
+    }
+
+    private static void ValidateRecycleFileHandle(StorageEntry file, SafeFileHandle handle)
+    {
         if (!MatchesStoragePath(handle, file.Path) || !GetBasicInfo(handle, 0, out var basic, BasicInfoSize) ||
             !GetStandardInfo(handle, 1, out var info, StandardInfoSize) || ReadFileIdentity(handle) is not { } identity ||
             (basic.Attributes & ProtectedFileAttributes) != 0 || info.Directory != 0 || info.DeletePending != 0 ||
@@ -207,7 +382,8 @@ public static class WindowsStorage
             Ticks(basic.LastWriteTime) != file.ModifiedTicks || info.EndOfFile != file.LogicalBytes)
             throw new IOException("The file changed since the scan or is protected. Scan again to review it.");
 
-        MarkForDeletion(handle);
+        if (info.NumberOfLinks != 1)
+            throw new IOException("WindOcean cannot recycle a file with multiple hard links.");
     }
 
     private static SafeFileHandle OpenMetadata(string path)
@@ -268,11 +444,11 @@ public static class WindowsStorage
             throw new IOException(new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()).Message);
     }
 
-    private static SafeFileHandle OpenStorageHandle(string path, bool directory, bool delete, bool followAlias = false)
+    private static SafeFileHandle OpenStorageHandle(string path, bool directory, bool delete, bool followAlias = false, uint? share = null)
     {
         const uint readAttributes = 0x80, deleteAccess = 0x10000, openExisting = 3;
         const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, backupSemantics = 0x02000000;
-        var handle = CreateFileW(ExtendedPath(path), readAttributes | (delete ? deleteAccess : 0), delete ? 1u : 7u,
+        var handle = CreateFileW(ExtendedPath(path), readAttributes | (delete ? deleteAccess : 0), share ?? (delete ? 1u : 7u),
             IntPtr.Zero, openExisting, (followAlias ? 0 : openReparsePoint) | openNoRecall |
             (directory ? backupSemantics : 0), IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
@@ -317,6 +493,40 @@ public static class WindowsStorage
             return false;
         }
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct FindData
+    {
+        public FileAttributes Attributes;
+        public uint CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, ModifiedLow, ModifiedHigh;
+        public uint SizeHigh, SizeLow, Tag, Reserved;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string AlternateName;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = CloudInfoSize)]
+    private struct CloudInfo
+    {
+        public long OnDiskDataSize;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr FindFirstFileW(string path, out FindData data);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FindClose(IntPtr handle);
+
+    [DllImport("cldapi.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint CfGetPlaceholderStateFromAttributeTag(FileAttributes attributes, uint tag);
+
+    [DllImport("cldapi.dll", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CfGetPlaceholderInfo(SafeFileHandle file, int infoClass, out CloudInfo info,
+        int length, IntPtr returnedLength);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicStat

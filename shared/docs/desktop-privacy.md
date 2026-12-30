@@ -4,7 +4,7 @@ The native window, scanner, and SQLite index run in a single desktop process und
 
 File paths, modification times, size, ownership evidence, and file identity are sensitive local metadata. SQLite databases use each platform's per-user application data location by default. Windows prevents concurrent writers from opening the same app index. macOS commits the detailed index and summary together in SQLite. Report export is user-initiated and path redaction is the default. Windows can include paths by explicit choice. Users can recognize the redacted portable format by its common version and platform fields.
 
-The Windows update check requests public release metadata from GitHub. The request contains no file paths, scan data, or account credentials. Startup checks can be turned off in Settings. Scanning and reviewing the local index work offline.
+Microsoft Store manages updates for the Store edition. Selecting **Open Microsoft Store** in Settings opens the public WindOcean Clean listing. Scanning and reviewing the local index work offline.
 
 Filesystem traversal can race with file moves, permission changes, and mount events. Windows skips reparse and offline entries and rechecks file attributes on the measurement handle. macOS uses metadata-only queries and skips symlinks, dataless entries, firmlink aliases and mount crossings. A changed volume or coverage boundary invalidates growth comparison. Scans containing the same excluded paths can compare the measured subset. APFS sharing, reserved space, unreadable data, and live changes limit physical accounting.
 

@@ -11,15 +11,17 @@ internal static class Program
         try
         {
             if (args.Length > 0 && args is not ["--scan-folder", _, "--report", _]) return 2;
-            using var installerMutex = new Mutex(false, "WindoceanClean.Running");
-            var configuredDirectory = Environment.GetEnvironmentVariable("WINDOCEAN_DATA_DIRECTORY");
+            var isStoreBuild = DistributionChannel.IsMicrosoftStore;
+            using var installerMutex = isStoreBuild ? null : new Mutex(false, "WindoceanClean.Running");
+            var configuredDirectory = isStoreBuild ? null : Environment.GetEnvironmentVariable("WINDOCEAN_DATA_DIRECTORY");
+            var appDataFolder = isStoreBuild ? "Windocean Clean Store" : "Windocean Clean";
             var dataDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(string.IsNullOrWhiteSpace(configuredDirectory)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Windocean Clean")
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), appDataFolder)
                 : configuredDirectory));
             Directory.CreateDirectory(dataDirectory);
             using var instance = File.Open(Path.Combine(dataDirectory, "agent.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
-            var session = new StorageSession(dataDirectory);
+            var session = new StorageSession(dataDirectory, protectIndex: isStoreBuild);
             if (args is ["--scan-folder", var root, "--report", var output])
             {
                 var scope = WindowsStorage.GetScope(root, dataDirectory);

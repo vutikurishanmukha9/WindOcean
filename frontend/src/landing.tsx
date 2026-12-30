@@ -14,7 +14,7 @@ import './landing.css'
 
 const systemDrive = demoDrives[0]
 const configuredInstallerUrl: string | undefined = import.meta.env.VITE_WINDOWS_INSTALLER_URL?.trim()
-const installerUrl = configuredInstallerUrl && /^(?:https?:\/\/|\/(?!\/))/i.test(configuredInstallerUrl) &&
+const installerUrl = configuredInstallerUrl && /^(?:https:\/\/|\/(?!\/))/i.test(configuredInstallerUrl) &&
   !/[\u0000-\u001f\u007f\\]/.test(configuredInstallerUrl) ? configuredInstallerUrl : undefined
 
 const navigation = [
@@ -35,7 +35,14 @@ const sampleViews = [
 type SampleView = (typeof sampleViews)[number]['id']
 type DemoLocation = { root: string; view: SampleView; appId: string | null; directory: number }
 const initialDemoLocation: DemoLocation = { root: systemDrive.root, view: 'overview', appId: null, directory: 1 }
-const demoLocation = (): DemoLocation | undefined => window.history.state?.windoceanDemo
+function demoLocation(): DemoLocation | undefined {
+  const location = window.history.state?.windoceanDemo as Partial<DemoLocation> | null | undefined
+  if (!location || typeof location.root !== 'string' || !demoDrives.some(drive => drive.root === location.root) ||
+      !sampleViews.some(view => view.id === location.view) || typeof location.directory !== 'number' ||
+      !Number.isSafeInteger(location.directory) || location.directory < 1 ||
+      (location.appId !== null && typeof location.appId !== 'string')) return undefined
+  return location as DemoLocation
+}
 
 const packageDetails = {
   installer: { title: 'Windows installer', extension: '.exe', icon: Package, description: 'Install for the current Windows user and launch from the Start menu.' },
@@ -52,7 +59,7 @@ const questions = [
   ['Which package should I use?', 'Use the Windows installer for a Start menu shortcut and a per-user installation, or extract the portable archive to run the app from a folder. Both packages are built for Windows x64.'],
   ['How do I verify a download?', 'Open SHA-256 checksum beside the package. In PowerShell, run Get-FileHash with the path to the downloaded file and -Algorithm SHA256. Compare the result with the value on this page.'],
   ['Can I scan offline?', 'Yes. The Windows desktop app scans drives and folders and keeps results on your PC.'],
-  ['Why can the scan total differ from Windows?', 'Windows reports the full drive, including filesystem metadata and protected locations. Windocean measures files it can access.'],
+  ['Why can the scan total differ from Windows?', 'Windows reports the full drive, including filesystem metadata and protected locations. WindOcean measures accessible files. The demo uses decimal GB (1,000 MB), while the desktop app uses binary GiB (1,024 MiB).'],
 ]
 
 function PackageDownload({ file, primary = false }: { file: WindowsPackage; primary?: boolean }) {
@@ -185,11 +192,13 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
   const [release, setRelease] = useState<WindowsRelease | null>(null)
   const [releaseReady, setReleaseReady] = useState(local)
   const [selectedSetup, setSelectedSetup] = useState<PackageKind>()
-  const [demoOpen, setDemoOpen] = useState(() => demoLocation() !== undefined)
+  const [demoOpen, setDemoOpen] = useState(() => demoLocation() !== undefined || window.location.hash === '#sample-scan')
   const releaseVersion = release?.version ?? version
   const packages = release?.packages ?? []
-  const installer: WindowsPackage | undefined = packages.find(file => file.kind === 'installer') ?? (installerUrl && !local
-    ? { kind: 'installer', name: 'WindoceanClean-Setup.exe', href: installerUrl } : undefined)
+  const installerChecksum = import.meta.env.VITE_WINDOWS_INSTALLER_SHA256?.trim()
+  const installer: WindowsPackage | undefined = packages.find(file => file.kind === 'installer') ??
+    (installerUrl && installerChecksum && /^[\da-f]{64}$/i.test(installerChecksum) && !local
+      ? { kind: 'installer', name: 'WindoceanClean-Setup.exe', href: installerUrl, sha256: installerChecksum } : undefined)
   const portable = packages.find(file => file.kind === 'portable')
   const availablePackages = [installer, portable].filter(file => file !== undefined)
   const primary = availablePackages[0]
@@ -197,10 +206,14 @@ export function Landing({ local = false, onReturn }: { local?: boolean; onReturn
 
   useEffect(() => {
     function restoreDemo() {
-      if (demoLocation()) setDemoOpen(true)
+      if (demoLocation() || window.location.hash === '#sample-scan') setDemoOpen(true)
     }
     window.addEventListener('popstate', restoreDemo)
-    return () => window.removeEventListener('popstate', restoreDemo)
+    window.addEventListener('hashchange', restoreDemo)
+    return () => {
+      window.removeEventListener('popstate', restoreDemo)
+      window.removeEventListener('hashchange', restoreDemo)
+    }
   }, [])
 
   useEffect(() => {

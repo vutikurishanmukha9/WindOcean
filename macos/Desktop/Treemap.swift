@@ -15,7 +15,7 @@ struct Treemap: View {
         GeometryReader { geometry in
             let rect = CGRect(origin: .zero, size: geometry.size)
             ZStack(alignment: .topLeading) {
-                ForEach(layout(rect)) { tile in
+                ForEach(Self.layout(entries: entries, indexed: indexed, in: rect)) { tile in
                     if tile.bounds.width > 3 && tile.bounds.height > 3 {
                         Button { inspect(tile.entry) } label: {
                             VStack(alignment: .leading, spacing: 3) {
@@ -40,12 +40,12 @@ struct Treemap: View {
         }
     }
 
-    private func layout(_ rect: CGRect) -> [Tile] {
-        var items = entries.map { (Optional($0), $0.allocated) }
-        let remaining = indexed - items.reduce(0) { $0 + $1.1 }
+    nonisolated static func layout(entries: [IndexedEntry], indexed: Int64, in rect: CGRect) -> [Tile] {
+        var items = entries.filter { $0.allocated > 0 }.map { (Optional($0), $0.allocated) }
+        let remaining = items.reduce(max(0, indexed)) { $0 - min($0, $1.1) }
         if remaining > 0 { items.append((nil, remaining)) }
         items.sort { $0.1 > $1.1 }
-        guard rect.width > 0, rect.height > 0, !items.isEmpty else { return [] }
+        guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0, !items.isEmpty else { return [] }
         return split(0..<items.count, rect)
 
         func split(_ range: Range<Int>, _ bounds: CGRect) -> [Tile] {
@@ -75,7 +75,7 @@ struct Treemap: View {
         }
     }
 
-    private struct Tile: Identifiable {
+    struct Tile: Identifiable {
         let id: Int
         let entry: IndexedEntry?
         let bytes: Int64

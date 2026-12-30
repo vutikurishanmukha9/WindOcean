@@ -9,6 +9,6 @@ let package = Package(
         .systemLibrary(name: "CSQLite", path: "SQLite"),
         .target(name: "StorageCore", dependencies: ["CSQLite"], path: "Core"),
         .executableTarget(name: "Desktop", dependencies: ["StorageCore"], path: "Desktop"),
-        .testTarget(name: "StorageTests", dependencies: ["StorageCore"], path: "Tests")
+        .testTarget(name: "StorageTests", dependencies: ["StorageCore", "Desktop"], path: "Tests")
     ]
 )

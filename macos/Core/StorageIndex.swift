@@ -9,22 +9,32 @@ public struct StorageIndex: Sendable {
     private static let entryColumns = """
         path, parent, name, directory, logical, allocated, modified, hidden, system, owner, component, evidence, identity, hardlinked
         """
+    private static let entrySchema = """
+        scanID TEXT NOT NULL, path TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, directory INTEGER NOT NULL,
+        logical INTEGER NOT NULL, allocated INTEGER NOT NULL, modified REAL, hidden INTEGER NOT NULL,
+        system INTEGER NOT NULL, owner TEXT, component TEXT, evidence TEXT, identity TEXT, hardlinked INTEGER NOT NULL,
+        PRIMARY KEY(scanID, path)
+        """
 
     public init(folder: URL) throws {
         self.folder = folder.standardizedFileURL
         filename = self.folder.appendingPathComponent("storage.sqlite")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.folder.path)
         let db = try Database(filename)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: filename.path)
         let autoVacuum = try db.read("PRAGMA auto_vacuum") { $0.number(0) }.first
         if autoVacuum != 2 {
             let schemaVersion = try db.read("PRAGMA user_version") { $0.number(0) }.first ?? 0
             try db.script("PRAGMA auto_vacuum = INCREMENTAL;")
             if autoVacuum == 0 && schemaVersion > 0 { try db.script("VACUUM;") }
         }
+        guard try db.read("PRAGMA journal_mode = WAL", decode: { try $0.requiredText(0) }).first == "wal" else {
+            throw StorageFailure("The storage index could not enable WAL mode.")
+        }
         try db.script("""
-            PRAGMA journal_mode = WAL;
-            BEGIN;
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS scans (
               id TEXT PRIMARY KEY, root TEXT NOT NULL, finished REAL NOT NULL, allocated INTEGER NOT NULL,
               files INTEGER NOT NULL, folders INTEGER NOT NULL, unreadable INTEGER NOT NULL, skipped INTEGER NOT NULL,
@@ -32,12 +42,7 @@ public struct StorageIndex: Sendable {
               rules TEXT NOT NULL, volume TEXT, filesystem TEXT NOT NULL, skipSignature TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS scan_scope ON scans(root, finished DESC);
-            CREATE TABLE IF NOT EXISTS entries (
-              scanID TEXT NOT NULL, path TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, directory INTEGER NOT NULL,
-              logical INTEGER NOT NULL, allocated INTEGER NOT NULL, modified REAL, hidden INTEGER NOT NULL,
-              system INTEGER NOT NULL, owner TEXT, component TEXT, evidence TEXT, identity TEXT, hardlinked INTEGER NOT NULL,
-              PRIMARY KEY(scanID, path)
-            );
+            CREATE TABLE IF NOT EXISTS entries (\(Self.entrySchema));
             CREATE INDEX IF NOT EXISTS entry_folder ON entries(scanID, parent, allocated DESC);
             CREATE INDEX IF NOT EXISTS entry_size ON entries(scanID, allocated DESC);
             CREATE INDEX IF NOT EXISTS entry_owner ON entries(scanID, owner, allocated DESC) WHERE directory = 0;
@@ -50,9 +55,12 @@ public struct StorageIndex: Sendable {
               scanID TEXT NOT NULL, kind TEXT NOT NULL, previousPath TEXT, currentPath TEXT, allocated INTEGER NOT NULL, owner TEXT
             );
             CREATE INDEX IF NOT EXISTS changes_scan ON changes(scanID);
-            PRAGMA user_version = 1;
-            COMMIT;
             """)
+        let columns = try db.read("PRAGMA table_info(scans)") { try $0.requiredText(1) }
+        if !columns.contains("caseSensitive") {
+            try db.script("ALTER TABLE scans ADD COLUMN caseSensitive INTEGER;")
+        }
+        try db.script("PRAGMA user_version = 2; COMMIT;")
     }
 
     public func scan(_ scope: ScanScope, keep: Int64 = 30,
@@ -65,13 +73,18 @@ public struct StorageIndex: Sendable {
         let db = try Database(filename)
         try db.script("""
             PRAGMA temp_store = FILE;
-            CREATE TEMP TABLE pendingEntries AS SELECT * FROM entries WHERE 0;
+            PRAGMA temp.cache_size = -2048;
+            CREATE TEMP TABLE pendingEntries (\(Self.entrySchema));
+            CREATE TEMP TABLE seenHardLinks (identity TEXT PRIMARY KEY) WITHOUT ROWID;
             BEGIN;
             """)
         do {
             let id = UUID().uuidString
             let insert = try db.prepare("INSERT INTO pendingEntries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            let coverage = try MacStorage.walk(scope, excluding: folder, append: { entry in
+            let rememberLink = try db.prepare("INSERT OR IGNORE INTO seenHardLinks VALUES (?)")
+            let coverage = try MacStorage.walk(scope, excluding: folder, countHardLink: { identity in
+                try rememberLink.write([.text(identity)]) == 1
+            }, append: { entry in
                 try insert.write([.text(id), .text(entry.path), .text(entry.parent), .text(entry.name), .flag(entry.directory),
                     .number(entry.logical), .number(entry.allocated), .date(entry.modified), .flag(entry.hidden), .flag(entry.system),
                     .optional(entry.owner), .optional(entry.component), .optional(entry.evidence), .optional(entry.identity),
@@ -92,12 +105,20 @@ public struct StorageIndex: Sendable {
             if let previous = try previousScope(db, summary.root) {
                 try compare(db, current: summary, previous: previous, scope: scope, coverage: coverage)
             }
-            try db.write("INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            let caseSensitive = refreshed.caseSensitive.map { $0 ? Int64(1) : Int64(0) }
+            try db.write("""
+                INSERT INTO scans (\(Self.scanColumns), volume, filesystem, skipSignature, caseSensitive)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [
                 .text(id), .text(summary.root), .date(summary.finished), .number(summary.allocated), .number(summary.files),
                 .number(summary.folders), .number(summary.unreadable), .number(summary.skipped), .optional(summary.total),
                 .optional(summary.available), .flag(summary.wholeVolume), .flag(summary.sharedCapacity), .text(summary.rules),
-                .optional(scope.volumeKey), .text(scope.filesystem), .text(coverage.signature)
+                .optional(scope.volumeKey), .text(scope.filesystem), .text(coverage.signature), .optional(caseSensitive)
             ])
+            if let volume = scope.volumeKey, let caseSensitive {
+                try db.write("UPDATE scans SET caseSensitive = ? WHERE volume = ? AND caseSensitive IS NULL",
+                    [.number(caseSensitive), .text(volume)])
+            }
             for issue in coverage.issues {
                 try db.write("INSERT INTO issues VALUES (?, ?, ?)", [.text(id), .text(issue.path), .text(issue.reason)])
             }
@@ -110,8 +131,9 @@ public struct StorageIndex: Sendable {
                 """, [.text(summary.root), .number(max(2, min(30, keep)))])
             try db.script("""
                 DELETE FROM issues WHERE scanID NOT IN (SELECT id FROM scans);
-                DELETE FROM changes WHERE scanID NOT IN (SELECT id FROM scans);
-                DELETE FROM comparisons WHERE scanID NOT IN (SELECT id FROM scans);
+                DELETE FROM comparisons WHERE scanID NOT IN (SELECT id FROM scans)
+                   OR previousID NOT IN (SELECT id FROM scans);
+                DELETE FROM changes WHERE scanID NOT IN (SELECT scanID FROM comparisons);
                 """)
             try Task.checkCancellation()
             try db.script("COMMIT;")
@@ -127,10 +149,10 @@ public struct StorageIndex: Sendable {
         try Database(filename).read("""
             SELECT \(Self.scanColumns) FROM scans WHERE root = ? ORDER BY finished DESC, rowid DESC LIMIT 30
             """, [.text(root)]) {
-            ScanSummary(id: $0.text(0)!, root: $0.text(1)!, finished: $0.date(2)!, allocated: $0.number(3),
+            try ScanSummary(id: $0.requiredText(0), root: $0.requiredText(1), finished: $0.requiredDate(2), allocated: $0.number(3),
                 files: $0.number(4), folders: $0.number(5), unreadable: $0.number(6), skipped: $0.number(7),
                 total: $0.optionalNumber(8), available: $0.optionalNumber(9), wholeVolume: $0.flag(10),
-                sharedCapacity: $0.flag(11), rules: $0.text(12)!)
+                sharedCapacity: $0.flag(11), rules: $0.requiredText(12))
         }
     }
 
@@ -146,11 +168,16 @@ public struct StorageIndex: Sendable {
         var location = query.location.trimmingCharacters(in: .whitespacesAndNewlines)
         while location.count > 1 && location.hasSuffix("/") { location.removeLast() }
         let db = try Database(filename)
-        var caseSensitive = true
+        var caseSensitive = false
         if !location.isEmpty,
-           let root = try db.read("SELECT root FROM scans WHERE id = ?", [.text(scan)], decode: { $0.text(0)! }).first {
-            caseSensitive = (try? URL(fileURLWithPath: root).resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
-                .volumeSupportsCaseSensitiveNames) ?? true
+           let (root, volume, stored) = try db.read("SELECT root, volume, caseSensitive FROM scans WHERE id = ?", [.text(scan)],
+                decode: { (try $0.requiredText(0), $0.text(1), $0.optionalNumber(2)) }).first {
+            if let stored {
+                caseSensitive = stored != 0
+            } else if let volume, let current = try? MacStorage.describe(URL(fileURLWithPath: root)),
+                      current.volumeKey == volume {
+                caseSensitive = current.caseSensitive ?? false
+            }
         }
         let condition = switch query.mode {
         case .files: "1 = 1"
@@ -176,7 +203,7 @@ public struct StorageIndex: Sendable {
         try Database(filename).read("""
             SELECT owner, sum(logical), sum(allocated) FROM entries WHERE scanID = ? AND owner IS NOT NULL AND directory = 0
             GROUP BY owner ORDER BY sum(allocated) DESC, owner LIMIT 250
-            """, [.text(scan)]) { ApplicationFootprint(owner: $0.text(0)!, logical: $0.number(1), allocated: $0.number(2)) }
+            """, [.text(scan)]) { try ApplicationFootprint(owner: $0.requiredText(0), logical: $0.number(1), allocated: $0.number(2)) }
     }
 
     public func applicationEntries(_ scan: String, owner: String) throws -> [IndexedEntry] {
@@ -188,21 +215,21 @@ public struct StorageIndex: Sendable {
 
     public func issues(_ scan: String) throws -> [ScanIssue] {
         try Database(filename).read("SELECT path, reason FROM issues WHERE scanID = ?", [.text(scan)]) {
-            ScanIssue(path: $0.text(0)!, reason: $0.text(1)!)
+            try ScanIssue(path: $0.requiredText(0), reason: $0.requiredText(1))
         }
     }
 
     public func comparison(_ scan: String) throws -> SnapshotComparison? {
         let db = try Database(filename)
         let rows = try db.read("SELECT previousID, reason, allocated FROM comparisons WHERE scanID = ?", [.text(scan)]) {
-            ($0.text(0)!, $0.text(1), $0.optionalNumber(2))
+            (try $0.requiredText(0), $0.text(1), $0.optionalNumber(2))
         }
         guard let (previous, reason, bytes) = rows.first else { return nil }
         let changes = try db.read("""
             SELECT kind, previousPath, currentPath, allocated, owner FROM changes WHERE scanID = ?
             ORDER BY abs(allocated) DESC, coalesce(currentPath, previousPath), kind
             """, [.text(scan)]) {
-            SnapshotChange(kind: $0.text(0)!, previousPath: $0.text(1), currentPath: $0.text(2),
+            try SnapshotChange(kind: $0.requiredText(0), previousPath: $0.text(1), currentPath: $0.text(2),
                 allocated: $0.number(3), owner: $0.text(4))
         }
         return SnapshotComparison(previousID: previous, reason: reason, allocated: bytes, changes: changes)
@@ -215,7 +242,7 @@ public struct StorageIndex: Sendable {
         let changes = try comparison(summary.id)
         let unexplained: Int64?
         if summary.wholeVolume, !summary.sharedCapacity, let total = summary.total, let free = summary.available,
-           total - free >= summary.allocated {
+           free >= 0, total >= free, summary.allocated >= 0, total - free >= summary.allocated {
             unexplained = total - free - summary.allocated
         } else { unexplained = nil }
         let report = Report(version: 1, platform: "macos", scanId: summary.id, finishedAt: summary.finished,
@@ -226,8 +253,8 @@ public struct StorageIndex: Sendable {
         return try encoder.encode(report)
     }
 
-    private func entry(_ row: Statement) -> IndexedEntry {
-        IndexedEntry(path: row.text(0)!, parent: row.text(1)!, name: row.text(2)!, directory: row.flag(3),
+    private func entry(_ row: Statement) throws -> IndexedEntry {
+        try IndexedEntry(path: row.requiredText(0), parent: row.requiredText(1), name: row.requiredText(2), directory: row.flag(3),
             logical: row.number(4), allocated: row.number(5), modified: row.date(6), hidden: row.flag(7),
             system: row.flag(8), owner: row.text(9), component: row.text(10), evidence: row.text(11),
             identity: row.text(12), hardlinked: row.flag(13))
@@ -238,8 +265,8 @@ public struct StorageIndex: Sendable {
             SELECT id, volume, filesystem, rules, skipSignature, unreadable FROM scans WHERE root = ?
             ORDER BY finished DESC, rowid DESC LIMIT 1
             """, [.text(root)]) {
-            PreviousScope(id: $0.text(0)!, volume: $0.text(1), filesystem: $0.text(2)!, rules: $0.text(3)!,
-                skips: $0.text(4)!, unreadable: $0.number(5))
+            try PreviousScope(id: $0.requiredText(0), volume: $0.text(1), filesystem: $0.requiredText(2),
+                rules: $0.requiredText(3), skips: $0.requiredText(4), unreadable: $0.number(5))
         }.first
     }
 

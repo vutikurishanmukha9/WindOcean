@@ -29,7 +29,7 @@ export function Applications({ drive, appId, onApp }: { drive: Drive; appId: str
   return <Panel title="Application footprints" subtitle="Installation, data, extensions, and caches found on this drive"
     action={<label className="search"><Search size={16} /><input aria-label="Search applications" placeholder="Search applications" value={filter}
       onChange={event => { setFilter(event.target.value); setPage(0) }} /></label>}>
-    {apps.length ? <ResultsTable columns={appColumns} numericFrom={2}>
+    {apps.length ? <ResultsTable label="Application footprints" columns={appColumns} numericFrom={2}>
       {apps.slice(0, pageSize).map(app => <tr role="row" key={app.id}>
         <ResultCell><div className="file-cell"><AppIcon app={app} /><div><button className="file-link" onClick={() => onApp(app.id)}>{app.name}</button><small>{app.publisher}</small></div></div></ResultCell>
         <ResultCell label={appColumns[1]}>{app.source}</ResultCell>
@@ -51,8 +51,8 @@ function ApplicationDetail({ details }: { details: AppDetails }) {
         <Metric icon={<HardDrive size={17} />} title="Installation" value={size(app.installationBytes)} detail="Allocated bytes in install paths" />
         <Metric icon={<HardDrive size={17} />} title="Outside installation" value={size(Math.max(0, app.allocatedBytes - app.installationBytes))} detail="Allocated bytes in other paths" />
       </div>
-      {components.length ? <ResultsTable columns={componentColumns} numericFrom={2}>
-        {components.map(item => <tr role="row" key={item.component + item.confidence}>
+      {components.length ? <ResultsTable label="Storage by application component" columns={componentColumns} numericFrom={2}>
+        {components.map(item => <tr role="row" key={JSON.stringify([item.component, item.confidence])}>
           <ResultCell><b>{item.component}</b></ResultCell>
           <ResultCell label={componentColumns[1]}><span className="tag">{item.confidence}</span></ResultCell>
           <ResultCell label={componentColumns[2]} numeric>{size(item.bytes)}</ResultCell>
@@ -70,6 +70,7 @@ export function Explorer({ drive, type, id, onDirectory, onApp }: {
   const offset = page * pageSize
   const items = demoEntries(drive.root)
   const directory = items.find(item => item.id === id) ?? items[0]
+  if (!directory) return <Empty title="No indexed folders" detail="Choose a drive with a completed sample scan." />
   const map = items.filter(item => item.parentId === directory.id)
   const folder = { directory, entries: map.slice(offset, offset + pageSize), total: map.length }
   return <div className="stack">
@@ -95,7 +96,7 @@ export function History({ drive }: { drive: Drive }) {
         {points.length > 1 ? <Suspense fallback={<div className="loading">Loading chart…</div>}><HistoryChart points={points} /></Suspense> :
           <Empty title="More scans are needed" detail="Complete scans at different times to see how used space changes." />}
       </Panel>
-      {points.length > 0 && <Panel title="Scan snapshots"><ResultsTable columns={historyColumns} numericFrom={1}>
+      {points.length > 0 && <Panel title="Scan snapshots"><ResultsTable label="Completed scan snapshots" columns={historyColumns} numericFrom={1}>
         {[...points].reverse().map(point => <tr role="row" key={point.id}>
           <ResultCell><time dateTime={point.finishedAt}>{scanDate(point.finishedAt)}</time></ResultCell>
           <ResultCell label={historyColumns[1]} numeric>{size(usedBytes(point))}</ResultCell>

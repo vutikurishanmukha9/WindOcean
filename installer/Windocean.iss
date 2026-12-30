@@ -36,6 +36,14 @@ Name: "{group}\Windocean Clean"; Filename: "{app}\Windocean.exe"; WorkingDir: "{
 Filename: "{app}\Windocean.exe"; Description: "Open Windocean Clean"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function InitializeSetup(): Boolean;
+begin
+  Result := not (RegValueExists(HKCU64, 'Software\Windocean\Installer', 'Installed') or
+    RegValueExists(HKLM64, 'Software\Windocean\Installer', 'Installed'));
+  if not Result then
+    SuppressibleMsgBox('Uninstall the WindOcean Clean MSI before installing this edition.', mbError, MB_OK, IDOK);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   IndexDirectory, IndexPath, LockPath: String;

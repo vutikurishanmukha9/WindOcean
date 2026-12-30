@@ -3,15 +3,12 @@ import Darwin
 import Foundation
 
 public enum MacStorage {
-    static let rules = "macos-1"
+    static let rules = "macos-2"
     private static let keys: Set<URLResourceKey> = [
         .volumeNameKey, .volumeUUIDStringKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey,
         .volumeIsLocalKey, .volumeLocalizedFormatDescriptionKey
     ]
-    private static let dataless: UInt32 = 0x40000000
-    private static let firmlink: UInt32 = 0x00800000
-    private static let finderHidden: UInt32 = 0x00008000
-    private static let systemRestricted: UInt32 = 0x00080000
+    private static let unavailable = UInt32(SF_DATALESS | SF_FIRMLINK)
 
     public static func volumes() -> [URL] {
         let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys),
@@ -26,10 +23,10 @@ public enum MacStorage {
         let isStartupVolume = selected.path == "/" && FileManager.default.fileExists(atPath: dataRoot.path)
         // Start on the writable Data volume to avoid counting its aliases from the sealed system volume.
         let root = isStartupVolume ? dataRoot : selected.resolvingSymlinksInPath()
-        let values = try root.resourceValues(forKeys: keys.union([.isVolumeKey]))
+        let values = try root.resourceValues(forKeys: keys.union([.isVolumeKey, .volumeSupportsCaseSensitiveNamesKey]))
         guard values.volumeIsLocal == true else { throw StorageFailure("Choose a folder on a local volume.") }
         let info = try metadata(root.path)
-        guard isDirectory(info), info.st_flags & dataless == 0 else {
+        guard isDirectory(info), info.st_flags & UInt32(SF_DATALESS) == 0 else {
             throw StorageFailure("Choose an available local folder.")
         }
         let filesystem = values.volumeLocalizedFormatDescription ?? "Unknown filesystem"
@@ -38,10 +35,11 @@ public enum MacStorage {
             volumeKey: values.volumeUUIDString, filesystem: filesystem,
             capacity: values.volumeTotalCapacity.map(Int64.init), available: values.volumeAvailableCapacity.map(Int64.init),
             wholeVolume: isStartupVolume || values.isVolume == true,
-            sharedCapacity: isStartupVolume || filesystem.localizedCaseInsensitiveContains("APFS"), device: info.st_dev)
+            sharedCapacity: isStartupVolume || filesystem.localizedCaseInsensitiveContains("APFS"),
+            caseSensitive: values.volumeSupportsCaseSensitiveNames, device: info.st_dev)
     }
 
-    static func walk(_ scope: ScanScope, excluding excluded: URL,
+    static func walk(_ scope: ScanScope, excluding excluded: URL, countHardLink: (String) throws -> Bool,
         append: (IndexedEntry) throws -> Void, report: @Sendable (ScanProgress) -> Void) throws -> ScanCoverage {
         let source = scope.scannedURL.path
         let sourcePrefix = source == "/" ? "/" : source + "/"
@@ -53,23 +51,32 @@ public enum MacStorage {
         let owner = ownership.owner(scope.root.path)
         var frames = [Folder(path: scope.root.path, parent: "", name: scope.root.lastPathComponent,
             hidden: false, system: false, owner: owner)]
-        var hardLinks = Set<String>()
         var lastProgress = ContinuousClock.now
         let hiddenResources: [URLResourceKey] = [.isHiddenKey]
         let enumeration = FileManager.default.enumerator(at: scope.scannedURL, includingPropertiesForKeys: hiddenResources,
             options: [], errorHandler: { url, error in
-                coverage.issue(displayPath(url.path), error.localizedDescription)
+                let path = displayPath(url.standardizedFileURL.path)
+                coverage.issue(path, error.localizedDescription)
+                if path == scope.root.path {
+                    coverage.rootFailed = true
+                    return false
+                }
                 return true
             })
         guard let enumeration else { throw StorageFailure("The selected folder is unreadable.") }
         while let url = enumeration.nextObject() as? URL {
             try Task.checkCancellation()
-            let level = enumeration.level
-            while frames.count > level { try finishFolder() }
-            guard let parent = frames.last else { throw StorageFailure("The folder hierarchy changed during the scan.") }
+            let physical = url.path
+            guard physical.hasPrefix(sourcePrefix) else {
+                throw StorageFailure("The folder hierarchy changed during the scan.")
+            }
+            let parentPath = displayPath(url.deletingLastPathComponent().path)
+            while frames.count > 1 && frames.last?.path != parentPath { try finishFolder() }
+            guard let parent = frames.last, parent.path == parentPath else {
+                throw StorageFailure("The folder hierarchy changed during the scan.")
+            }
             let name = url.lastPathComponent
-            let path = (parent.path as NSString).appendingPathComponent(name)
-            let physical = sourcePrefix + path.dropFirst(displayPrefix.count)
+            let path = displayPath(physical)
             let info: stat
             do { info = try metadata(physical) }
             catch {
@@ -82,15 +89,15 @@ public enum MacStorage {
                 enumeration.skipDescendants()
                 continue
             }
-            if info.st_dev != rootInfo.st_dev || info.st_flags & (dataless | firmlink) != 0 ||
+            if info.st_dev != rootInfo.st_dev || info.st_flags & unavailable != 0 ||
                 (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
                 coverage.skip(path, "Linked, offline, or on another volume")
                 enumeration.skipDescendants()
                 continue
             }
             let finderInvisible = (try? url.resourceValues(forKeys: Set(hiddenResources)).isHidden) == true
-            let hidden = parent.hidden || name.hasPrefix(".") || finderInvisible || info.st_flags & finderHidden != 0
-            let system = parent.system || path == "/System" || info.st_flags & systemRestricted != 0
+            let hidden = parent.hidden || name.hasPrefix(".") || finderInvisible || info.st_flags & UInt32(UF_HIDDEN) != 0
+            let system = parent.system || path == "/System" || info.st_flags & UInt32(SF_RESTRICTED) != 0
             if isDirectory(info) {
                 let match = ownership.exact(path) ?? parent.owner ?? ownership.developer(name)
                 frames.append(Folder(path: path, parent: parent.path, name: name, hidden: hidden, system: system, owner: match))
@@ -98,24 +105,27 @@ public enum MacStorage {
                 let identity = "\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
                 let hardlinked = info.st_nlink > 1
                 let logical = max(0, info.st_size)
-                let allocated = !hardlinked || hardLinks.insert(identity).inserted ? max(0, info.st_blocks) * 512 : 0
+                let counted = hardlinked ? try countHardLink(identity) : true
+                let countedBlocks = counted ? max(0, info.st_blocks) : 0
+                let (allocated, overflow) = countedBlocks.multipliedReportingOverflow(by: 512)
+                guard !overflow else { throw StorageFailure("File allocation exceeds the supported size.") }
                 let modified = Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9)
                 let match = hardlinked ? nil : ownership.exact(path) ?? parent.owner
                 try append(IndexedEntry(path: path, parent: parent.path, name: name, directory: false, logical: logical,
                     allocated: allocated, modified: modified, hidden: hidden, system: system, owner: match?.name,
                     component: match?.component, evidence: hardlinked ? "Multiple hard links share this allocation." : match?.evidence,
                     identity: identity, hardlinked: hardlinked))
-                frames[frames.count - 1].logical += logical
-                frames[frames.count - 1].allocated += allocated
+                frames[frames.count - 1].logical = try addingBytes(parent.logical, logical)
+                frames[frames.count - 1].allocated = try addingBytes(parent.allocated, allocated)
                 coverage.files += 1
-                coverage.allocated += allocated
+                coverage.allocated = try addingBytes(coverage.allocated, allocated)
             }
             if lastProgress.duration(to: .now) >= .milliseconds(300) {
                 report(ScanProgress(files: coverage.files, allocated: coverage.allocated))
                 lastProgress = .now
             }
         }
-        if coverage.issues.contains(where: { $0.path == scope.root.path }) {
+        if coverage.rootFailed {
             throw StorageFailure("The selected folder could not be enumerated.")
         }
         while !frames.isEmpty { try finishFolder() }
@@ -133,8 +143,9 @@ public enum MacStorage {
                 owner: folder.owner?.name, component: folder.owner?.component, evidence: folder.owner?.evidence,
                 identity: nil, hardlinked: false))
             if !frames.isEmpty {
-                frames[frames.count - 1].logical += folder.logical
-                frames[frames.count - 1].allocated += folder.allocated
+                let index = frames.count - 1
+                frames[index].logical = try addingBytes(frames[index].logical, folder.logical)
+                frames[index].allocated = try addingBytes(frames[index].allocated, folder.allocated)
             }
             coverage.folders += 1
         }
@@ -147,6 +158,12 @@ public enum MacStorage {
     }
 
     private static func isDirectory(_ info: stat) -> Bool { (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) }
+
+    private static func addingBytes(_ current: Int64, _ added: Int64) throws -> Int64 {
+        let (sum, overflow) = current.addingReportingOverflow(added)
+        guard !overflow else { throw StorageFailure("The storage total exceeds the supported size.") }
+        return sum
+    }
 
     private struct Folder {
         let path: String
@@ -161,6 +178,7 @@ public enum MacStorage {
 }
 
 final class ScanCoverage {
+    var rootFailed = false
     var allocated: Int64 = 0
     var files: Int64 = 0
     var folders: Int64 = 0
@@ -213,7 +231,9 @@ private struct AppInventory {
                 guard let info = try? MacStorage.metadata(app.path),
                     (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR), info.st_flags & 0x40000000 == 0,
                     let bundleID = Bundle(url: app)?.bundleIdentifier,
-                    !bundleID.isEmpty, !bundleID.contains("/") else { continue }
+                    !bundleID.isEmpty, bundleID != ".", bundleID != "..",
+                    !bundleID.contains("/"), !bundleID.contains("\\"),
+                    bundleID == bundleID.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
                 let label = "\(app.deletingPathExtension().lastPathComponent) (\(bundleID))"
                 add(app.path, label, "Installation", "High · Bundle ID \(bundleID) at \(app.path)")
                 for library in libraries {
